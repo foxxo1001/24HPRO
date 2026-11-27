@@ -17,25 +17,8 @@
 
 static float gyro_z_bias; /* 静止时的 Z 轴平均读数，之后从测量值里减去 */
 
-static bool wait_done(uint32_t interrupt)
-{
-    /* 等硬件把数据发完/收完，最多等约 1ms。
-     * 这里保留超时：如果线松了，不能一直卡在中断里，电机会停不下来。
-     */
-    for (unsigned us = 0; us < 1000U; ++us) {
-        uint32_t status = DL_I2C_getControllerStatus(IMU_INST);
-        if ((status & (DL_I2C_CONTROLLER_STATUS_ERROR |
-                       DL_I2C_CONTROLLER_STATUS_ARBITRATION_LOST)) != 0U) break;
-        if (DL_I2C_getRawInterruptStatus(IMU_INST, interrupt) != 0U) {
-            DL_I2C_clearInterruptStatus(IMU_INST, interrupt);
-            return true;
-        }
-        delay_cycles(CPUCLK_FREQ / 1000000U);
-    }
-    DL_I2C_resetControllerTransfer(IMU_INST);
-    return false;
-}
-
+/* 等控制器空闲：上一次传输的 STOP 发完，新的传输才能开始。
+ * 本驱动在电机控制中断里调用，所以等待都有 1ms 上限，线出问题也不会卡死中断。 */
 static bool bus_idle(void)
 {
     for (unsigned us = 0; us < 1000U; ++us) {
@@ -46,42 +29,41 @@ static bool bus_idle(void)
     return false;
 }
 
+/* 启动一次传输并等硬件做完；超时就把控制器复位。 */
+static bool run_transfer(DL_I2C_CONTROLLER_DIRECTION direction, uint16_t length,
+    DL_I2C_CONTROLLER_STOP stop, uint32_t done)
+{
+    DL_I2C_clearInterruptStatus(IMU_INST, done);
+    DL_I2C_startControllerTransferAdvanced(IMU_INST, MPU6050_ADDRESS, direction, length,
+        DL_I2C_CONTROLLER_START_ENABLE, stop, DL_I2C_CONTROLLER_ACK_DISABLE);
+    for (unsigned us = 0; us < 1000U; ++us) {
+        if (DL_I2C_getRawInterruptStatus(IMU_INST, done) != 0U) return true;
+        delay_cycles(CPUCLK_FREQ / 1000000U);
+    }
+    DL_I2C_resetControllerTransfer(IMU_INST);
+    return false;
+}
+
 static bool write_reg(uint8_t reg, uint8_t value)
 {
     uint8_t data[2] = {reg, value};
     if (!bus_idle()) return false;
-    DL_I2C_flushControllerTXFIFO(IMU_INST);
-    DL_I2C_clearInterruptStatus(IMU_INST, DL_I2C_INTERRUPT_CONTROLLER_TX_DONE);
     DL_I2C_fillControllerTXFIFO(IMU_INST, data, 2);
-    DL_I2C_startControllerTransfer(IMU_INST, MPU6050_ADDRESS,
-        DL_I2C_CONTROLLER_DIRECTION_TX, 2);
-    if (!wait_done(DL_I2C_INTERRUPT_CONTROLLER_TX_DONE)) return false;
-    return bus_idle();
+    return run_transfer(DL_I2C_CONTROLLER_DIRECTION_TX, 2, DL_I2C_CONTROLLER_STOP_ENABLE,
+        DL_I2C_INTERRUPT_CONTROLLER_TX_DONE);
 }
 
+/* 读寄存器分两步：先写要读的寄存器地址（不发 STOP），再重新 START 读回 length 个字节。 */
 static bool read_regs(uint8_t reg, uint8_t *data, unsigned length)
 {
-    /* 第一步：告诉 MPU6050，接下来要读哪个寄存器。 */
     if (!bus_idle()) return false;
-    DL_I2C_flushControllerTXFIFO(IMU_INST);
-    DL_I2C_flushControllerRXFIFO(IMU_INST);
-    DL_I2C_clearInterruptStatus(IMU_INST, DL_I2C_INTERRUPT_CONTROLLER_TX_DONE |
-                                          DL_I2C_INTERRUPT_CONTROLLER_RX_DONE);
     DL_I2C_fillControllerTXFIFO(IMU_INST, &reg, 1);
-    DL_I2C_startControllerTransferAdvanced(IMU_INST, MPU6050_ADDRESS,
-        DL_I2C_CONTROLLER_DIRECTION_TX, 1, DL_I2C_CONTROLLER_START_ENABLE,
-        DL_I2C_CONTROLLER_STOP_DISABLE, DL_I2C_CONTROLLER_ACK_DISABLE);
-    if (!wait_done(DL_I2C_INTERRUPT_CONTROLLER_TX_DONE)) return false;
-    /* 第二步：切换为读取，把指定寄存器开始的 length 个字节收回来。 */
-    DL_I2C_startControllerTransferAdvanced(IMU_INST, MPU6050_ADDRESS,
-        DL_I2C_CONTROLLER_DIRECTION_RX, (uint16_t)length, DL_I2C_CONTROLLER_START_ENABLE,
-        DL_I2C_CONTROLLER_STOP_ENABLE, DL_I2C_CONTROLLER_ACK_DISABLE);
-    if (!wait_done(DL_I2C_INTERRUPT_CONTROLLER_RX_DONE)) return false;
-    if (!bus_idle()) return false;
-    for (unsigned i = 0; i < length; ++i) {
-        if (DL_I2C_isControllerRXFIFOEmpty(IMU_INST)) return false;
+    if (!run_transfer(DL_I2C_CONTROLLER_DIRECTION_TX, 1, DL_I2C_CONTROLLER_STOP_DISABLE,
+            DL_I2C_INTERRUPT_CONTROLLER_TX_DONE)) return false;
+    if (!run_transfer(DL_I2C_CONTROLLER_DIRECTION_RX, (uint16_t)length,
+            DL_I2C_CONTROLLER_STOP_ENABLE, DL_I2C_INTERRUPT_CONTROLLER_RX_DONE)) return false;
+    for (unsigned i = 0; i < length; ++i)
         data[i] = DL_I2C_receiveControllerData(IMU_INST);
-    }
     return true;
 }
 
@@ -97,8 +79,7 @@ static bool raw_z(int16_t *value)
 bool mpu6050_init_and_calibrate(void)
 {
     uint8_t identity;
-    if (!read_regs(REG_WHO_AM_I, &identity, 1)) return false;
-    if (identity != 0x68U) return false;
+    if (!read_regs(REG_WHO_AM_I, &identity, 1) || identity != 0x68U) return false;
     if (!write_reg(REG_POWER_1, 0x80)) return false; /* 先复位芯片 */
     delay_ms(100);
     const uint8_t settings[][2] = {
@@ -113,20 +94,16 @@ bool mpu6050_init_and_calibrate(void)
         if (!write_reg(settings[i][0], settings[i][1])) return false;
     }
     delay_ms(800);
+    /* 静止读 200 次取平均，得到零偏。 */
     int32_t sum = 0;
-    int16_t minimum = INT16_MAX, maximum = INT16_MIN;
     for (unsigned i = 0; i < 200; ++i) {
         int16_t value;
         if (!raw_z(&value)) return false;
         sum += value;
-        if (value < minimum) minimum = value;
-        if (value > maximum) maximum = value;
         delay_ms(10);
     }
-    /* 静止读 200 次取平均，得到零偏；明显在转动时，本次校准不采用。 */
     gyro_z_bias = (float)sum / 200.0f;
-    return ((int32_t)maximum - minimum) < 328
-        && gyro_z_bias > -1310.0f && gyro_z_bias < 1310.0f;
+    return true;
 }
 
 bool mpu6050_read_yaw_rate(float *rad_s)

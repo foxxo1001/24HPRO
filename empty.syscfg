@@ -1,8 +1,8 @@
 /**
- * @cliArgs --device "MSPM0G350X" --part "Default" --package "LQFP-64(PM)" --product "mspm0_sdk@2.11.00.07"
- * @v2CliArgs --device "MSPM0G3507" --package "LQFP-64(PM)" --product "mspm0_sdk@2.11.00.07"
+ * @cliArgs --device "MSPM0G350X" --part "Default" --package "LQFP-48(PT)" --product "mspm0_sdk@2.11.00.07"
+ * @v2CliArgs --device "MSPM0G3507" --package "LQFP-48(PT)" --product "mspm0_sdk@2.11.00.07"
  * @versions {"tool":"1.26.2+4477"}
- * H 题：TB6612 双电机、双编码器、8 路数字灰度、独立 MPU6050 I2C。
+ * 24电赛车底板适配（立创·地猛星 LQFP-48）：双 DRV8870、8 路灰度(H1 + 开发板 H3)、OLED(H2)、MPU6050(U7)、三按键、共阳 RGB、蜂鸣器。
  */
 const GPIO = scripting.addModule("/ti/driverlib/GPIO", {}, false);
 const led = GPIO.addInstance();
@@ -14,7 +14,8 @@ const I2C = scripting.addModule("/ti/driverlib/I2C", {}, false);
 const oled = I2C.addInstance();
 const imu = I2C.addInstance();
 const PWM = scripting.addModule("/ti/driverlib/PWM", {}, false);
-const pwm = PWM.addInstance();
+const pwmL = PWM.addInstance();
+const pwmR = PWM.addInstance();
 const TIMER = scripting.addModule("/ti/driverlib/TIMER", {}, false);
 const timer = TIMER.addInstance();
 const SYSCTL = scripting.addModule("/ti/driverlib/SYSCTL");
@@ -22,7 +23,7 @@ const UART = scripting.addModule("/ti/driverlib/UART", {}, false);
 const uart = UART.addInstance();
 const Board = scripting.addModule("/ti/driverlib/Board", {}, false);
 
-// 保留原工程 80 MHz 主频配置。
+// 80 MHz 主频配置。
 system.clockTree["PLL_PDIV"].divideValue = 2;
 system.clockTree["UDIV"].divideValue = 2;
 system.clockTree["PLL_QDIV"].multiplyValue = 5;
@@ -33,81 +34,114 @@ Board.peripheral.$suggestSolution = "DEBUGSS";
 Board.peripheral.swclkPin.$assign = "PA20";
 Board.peripheral.swdioPin.$assign = "PA19";
 
+// 底板 LED1 (S4-3528RGBTA-A 共阳极接 3.3V，低电平点亮)：RED=PA14, GREEN=PA17, BLUE=PB8。
 led.$name = "LED";
-led.associatedPins.create(2);
-led.associatedPins[0].$name = "LED0";
-led.associatedPins[0].pin.$assign = "PA14";
-led.associatedPins[1].$name = "LED1";
-led.associatedPins[1].pin.$assign = "PA15";
+led.associatedPins.create(3);
+const ledNames = ["LED0", "LED1", "LED2"];
+const ledPins = ["PA14", "PA17", "PB8"];
+for (let i = 0; i < 3; i++) {
+    led.associatedPins[i].$name = ledNames[i];
+    led.associatedPins[i].initialValue = "SET";
+    led.associatedPins[i].pin.$assign = ledPins[i];
+}
+
+// 底板按键 SW1=PB20(KEY1), SW2=PB19(KEY2), SW3=PA8(KEY3)，板载 10k 上拉到 3.3V，按下接地（低电平有效）。
 key.$name = "KEY";
-key.associatedPins.create(2);
-for (let i = 0; i < 2; i++) {
+key.associatedPins.create(3);
+const keyPins = ["PB20", "PB19", "PA8"];
+for (let i = 0; i < 3; i++) {
     key.associatedPins[i].$name = "KEY" + (i + 1);
     key.associatedPins[i].direction = "INPUT";
-    key.associatedPins[i].internalResistor = "PULL_DOWN";
-    key.associatedPins[i].pin.$assign = "PB" + (6 + i);
+    key.associatedPins[i].internalResistor = "PULL_UP";
+    key.associatedPins[i].pin.$assign = keyPins[i];
 }
+
+// 底板编码器接口预留：CN3(左)=PB6/PB7，CN1(右)=PA21/PA22。
 motor.$name = "DC_MOTOR";
-motor.associatedPins.create(9);
-const motorNames = ["AIN1", "AIN2", "STBY", "AA", "AB", "BIN1", "BIN2", "BA", "BB"];
-const motorPins = ["PA8", "PA9", "PB24", "PA17", "PA18", "PA10", "PA11", "PA22", "PA23"];
-for (let i = 0; i < 9; i++) {
+motor.associatedPins.create(4);
+const motorNames = ["AA", "AB", "BA", "BB"];
+const motorPins = ["PB6", "PB7", "PA21", "PA22"];
+for (let i = 0; i < 4; i++) {
     const pin = motor.associatedPins[i];
     pin.$name = motorNames[i];
     pin.pin.$assign = motorPins[i];
-    if (i === 3 || i === 4 || i === 7 || i === 8) {
-        pin.direction = "INPUT";
-        pin.internalResistor = "PULL_DOWN";
-        if (i === 3 || i === 7) {
-            pin.interruptEn = true;
-            pin.polarity = "RISE";
-        }
+    pin.direction = "INPUT";
+    pin.internalResistor = "PULL_DOWN";
+    if (i === 0 || i === 2) {
+        pin.interruptEn = true;
+        pin.polarity = "RISE";
     }
 }
-// S0 到 S7：从车头向前看，从左至右。
+
+// OUT1~OUT6 走底板 H1，OUT7/OUT8 走地猛星 H3 的 PB18/PA7（H3-10/H3-11）。
 line.$name = "LINE";
-line.associatedPins.create(8);
-const linePins = ["PB0", "PB1", "PB4", "PB5", "PB8", "PB9", "PB10", "PB11"];
-for (let i = 0; i < 8; i++) {
+const linePins = ["PA12", "PA13", "PA25", "PA26", "PA27", "PB9", "PB18", "PA7"];
+line.associatedPins.create(linePins.length);
+for (let i = 0; i < linePins.length; i++) {
     line.associatedPins[i].$name = "S" + i;
     line.associatedPins[i].direction = "INPUT";
     line.associatedPins[i].internalResistor = "PULL_UP";
     line.associatedPins[i].pin.$assign = linePins[i];
 }
+
+// 底板蜂鸣器 BUZZER1 (MLT-9650 有源蜂鸣器，Q1 S8050 驱动，高电平响)：PA9。
 alarm.$name = "ALARM";
 alarm.associatedPins.create(1);
 alarm.associatedPins[0].$name = "BUZZER";
-alarm.associatedPins[0].pin.$assign = "PA24";
-// TIMG0 两路同周期 PWM。取消原来的舵机。
-pwm.$name = "PWMA";
-pwm.ccIndex = [0, 1];
-pwm.pwmMode = "EDGE_ALIGN_UP";
-pwm.timerCount = 4000;
-pwm.timerStartTimer = true;
-pwm.peripheral.$assign = "TIMG0";
-pwm.peripheral.ccp0Pin.$assign = "PA12";
-pwm.peripheral.ccp1Pin.$assign = "PA13";
+alarm.associatedPins[0].pin.$assign = "PA9";
+
+// 底板双 DRV8870：左侧 U3/CN3 (BIN1=PB2, BIN2=PB3 -> TIMA1)，右侧 U2/CN1 (AIN1=PA28, AIN2=PA31 -> TIMG7)。
+// 80MHz 中心对齐，timerCount=8000 -> 10kHz PWM，半周期满量程 4000，初始 CC=4000 输出双低 (0,0)。
+pwmL.$name = "PWM_L";
+pwmL.ccIndex = [0, 1];
+pwmL.pwmMode = "CENTER_ALIGN";
+pwmL.timerCount = 8000;
+pwmL.timerStartTimer = true;
+pwmL.PWM_CHANNEL_0.ccValue = 4000;
+pwmL.PWM_CHANNEL_1.ccValue = 4000;
+pwmL.peripheral.$assign = "TIMA1";
+pwmL.peripheral.ccp0Pin.$assign = "PB2";
+pwmL.peripheral.ccp1Pin.$assign = "PB3";
+
+pwmR.$name = "PWM_R";
+pwmR.ccIndex = [0, 1];
+pwmR.pwmMode = "CENTER_ALIGN";
+pwmR.timerCount = 8000;
+pwmR.timerStartTimer = true;
+pwmR.PWM_CHANNEL_0.ccValue = 4000;
+pwmR.PWM_CHANNEL_1.ccValue = 4000;
+pwmR.peripheral.$assign = "TIMG7";
+pwmR.peripheral.ccp0Pin.$assign = "PA28";
+pwmR.peripheral.ccp1Pin.$assign = "PA31";
+
+// 10ms 控制周期定时器（改用空闲的 TIMG0，40MHz / 32 = 1.25MHz -> 10ms）。
 timer.$name = "PID_TIMER";
 timer.timerMode = "PERIODIC";
-timer.timerClkPrescale = 64;
+timer.timerClkPrescale = 32;
 timer.timerPeriod = "10 ms";
 timer.interrupts = ["ZERO"];
 timer.timerStartTimer = false;
-timer.peripheral.$assign = "TIMG6";
+timer.peripheral.$assign = "TIMG0";
+
+// 底板 H2 OLED 接口：OLED_SCL=PA15, OLED_SDA=PA16 -> I2C1。
 oled.$name = "OLED";
 oled.basicEnableController = true;
 oled.peripheral.$assign = "I2C1";
-oled.peripheral.sdaPin.$assign = "PB3";
-oled.peripheral.sclPin.$assign = "PB2";
+oled.peripheral.sdaPin.$assign = "PA16";
+oled.peripheral.sclPin.$assign = "PA15";
+
+// 底板 U7 MPU6050 接口：SDA=PA0, SCL=PA1 -> I2C0 (400kHz)。
 imu.$name = "IMU";
 imu.basicEnableController = true;
 imu.basicControllerStandardBusSpeed = "Fast";
 imu.peripheral.$assign = "I2C0";
 imu.peripheral.sdaPin.$assign = "PA0";
 imu.peripheral.sclPin.$assign = "PA1";
+
+// 地猛星板载 Type-C CH340E 调试串口：TX=PA10, RX=PA11 -> UART0。
 uart.$name = "PRINT";
 uart.targetBaudRate = 115200;
 uart.enabledInterrupts = [];
 uart.peripheral.$assign = "UART0";
-uart.peripheral.rxPin.$assign = "PA31";
-uart.peripheral.txPin.$assign = "PA28";
+uart.peripheral.rxPin.$assign = "PA11";
+uart.peripheral.txPin.$assign = "PA10";

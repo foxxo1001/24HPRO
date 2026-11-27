@@ -2,18 +2,34 @@
 #include "motor.h"
 #include "app_config.h"
 
-static void pwm_write(uint16_t left, uint16_t right)
+/* 底板双 DRV8870（左轮 U3/CN3: TIMA1 PB2/PB3；右轮 U2/CN1: TIMG7 PA28/PA31）：
+ * 80MHz 中心对齐 PWM（timerCount=8000 -> 10kHz，半周期满量程 4000）：
+ *   CC = 4000 -> 输出恒低 0；CC = 0 -> 输出恒高 1。
+ * DRV8870 慢衰减调制（Drive-Brake，TI 手册 7.3.1 节推荐）：
+ *   正转 (OUT1->OUT2)：IN1 恒高 (CC=0)，IN2 低脉宽占比 = duty/4000 (CC=duty)
+ *   反转 (OUT2->OUT1)：IN1 低脉宽占比 = duty/4000 (CC=duty)，IN2 恒高 (CC=0)
+ *   短路刹车 (1, 1)  ：IN1=1, IN2=1 (CC0=0, CC1=0)
+ *   断电滑行 (0, 0)  ：IN1=0, IN2=0 (CC0=4000, CC1=4000，1ms 后自动休眠)
+ */
+#define PWM_FULL_SCALE 4000U
+
+static void drv8870_write(GPTIMER_Regs *inst, uint16_t duty, int sign)
 {
-    if (left > MOTOR_PWM_LIMIT) left = MOTOR_PWM_LIMIT;
-    if (right > MOTOR_PWM_LIMIT) right = MOTOR_PWM_LIMIT;
-    DL_Timer_setCaptureCompareValue(PWMA_INST, left, GPIO_PWMA_C0_IDX);
-    DL_Timer_setCaptureCompareValue(PWMA_INST, right, GPIO_PWMA_C1_IDX);
+    if (sign > 0) {
+        DL_Timer_setCaptureCompareValue(inst, 0U,   DL_TIMER_CC_0_INDEX);
+        DL_Timer_setCaptureCompareValue(inst, duty, DL_TIMER_CC_1_INDEX);
+    } else {
+        DL_Timer_setCaptureCompareValue(inst, duty, DL_TIMER_CC_0_INDEX);
+        DL_Timer_setCaptureCompareValue(inst, 0U,   DL_TIMER_CC_1_INDEX);
+    }
 }
 
 void motor_disable(void)
 {
-    DL_GPIO_clearPins(DC_MOTOR_STBY_PORT, DC_MOTOR_STBY_PIN);
-    pwm_write(0, 0);
+    DL_Timer_setCaptureCompareValue(PWM_L_INST, PWM_FULL_SCALE, DL_TIMER_CC_0_INDEX);
+    DL_Timer_setCaptureCompareValue(PWM_L_INST, PWM_FULL_SCALE, DL_TIMER_CC_1_INDEX);
+    DL_Timer_setCaptureCompareValue(PWM_R_INST, PWM_FULL_SCALE, DL_TIMER_CC_0_INDEX);
+    DL_Timer_setCaptureCompareValue(PWM_R_INST, PWM_FULL_SCALE, DL_TIMER_CC_1_INDEX);
 }
 
 void motor_init(void)
@@ -23,30 +39,14 @@ void motor_init(void)
 
 void motor_brake(void)
 {
-    /* TB6612 IN1=IN2=高：短路制动，不能用反转代替刹车。 */
-    pwm_write(0, 0);
-    DL_GPIO_setPins(DC_MOTOR_AIN1_PORT, DC_MOTOR_AIN1_PIN | DC_MOTOR_AIN2_PIN);
-    DL_GPIO_setPins(DC_MOTOR_BIN1_PORT, DC_MOTOR_BIN1_PIN | DC_MOTOR_BIN2_PIN);
-    DL_GPIO_setPins(DC_MOTOR_STBY_PORT, DC_MOTOR_STBY_PIN);
+    DL_Timer_setCaptureCompareValue(PWM_L_INST, 0U, DL_TIMER_CC_0_INDEX);
+    DL_Timer_setCaptureCompareValue(PWM_L_INST, 0U, DL_TIMER_CC_1_INDEX);
+    DL_Timer_setCaptureCompareValue(PWM_R_INST, 0U, DL_TIMER_CC_0_INDEX);
+    DL_Timer_setCaptureCompareValue(PWM_R_INST, 0U, DL_TIMER_CC_1_INDEX);
 }
 
 void motor_set_forward(uint16_t left, uint16_t right)
 {
-    /* 镜像安装的电机电气方向可能相反，宏应按实际前进方向标定。 */
-#if MOTOR_LEFT_FORWARD_SIGN > 0
-    DL_GPIO_setPins(DC_MOTOR_AIN1_PORT, DC_MOTOR_AIN1_PIN);
-    DL_GPIO_clearPins(DC_MOTOR_AIN2_PORT, DC_MOTOR_AIN2_PIN);
-#else
-    DL_GPIO_clearPins(DC_MOTOR_AIN1_PORT, DC_MOTOR_AIN1_PIN);
-    DL_GPIO_setPins(DC_MOTOR_AIN2_PORT, DC_MOTOR_AIN2_PIN);
-#endif
-#if MOTOR_RIGHT_FORWARD_SIGN > 0
-    DL_GPIO_setPins(DC_MOTOR_BIN1_PORT, DC_MOTOR_BIN1_PIN);
-    DL_GPIO_clearPins(DC_MOTOR_BIN2_PORT, DC_MOTOR_BIN2_PIN);
-#else
-    DL_GPIO_clearPins(DC_MOTOR_BIN1_PORT, DC_MOTOR_BIN1_PIN);
-    DL_GPIO_setPins(DC_MOTOR_BIN2_PORT, DC_MOTOR_BIN2_PIN);
-#endif
-    pwm_write(left, right);
-    DL_GPIO_setPins(DC_MOTOR_STBY_PORT, DC_MOTOR_STBY_PIN);
+    drv8870_write(PWM_L_INST, left, MOTOR_LEFT_FORWARD_SIGN);
+    drv8870_write(PWM_R_INST, right, MOTOR_RIGHT_FORWARD_SIGN);
 }

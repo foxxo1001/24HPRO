@@ -216,10 +216,10 @@ void OLED_ShowString(u8 x,u8 y,u8 *chr,u8 size1)
 	{
 		OLED_ShowChar(x,y,*chr,size1);
 		x+=size1/2;
-		if(x>128-size1)  //换行
+		if(x>128-size1)  
 		{
 			x=0;
-			y+=size1; // 修复了原代码的y+=2的bug
+			y+=size1; // 
 		}
 		chr++;
 	}

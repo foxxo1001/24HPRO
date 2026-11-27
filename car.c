@@ -1,38 +1,32 @@
-/* 先读 car_tick()；直行看 run_straight()，灰度循迹看 run_arc()。 */
+/* 无编码器版：基础 PWM + 直线陀螺仪 PD + 半圆灰度 PD，靠黑白线跳变与角度判顶点。 */
 #include "car.h"
 #include "app_config.h"
 #include <math.h>
 #include <string.h>
 
 #define PI_F             3.14159265359f
-#define DIAGONAL_ANGLE   0.6747409422f  /* 38.66 度 */
-#define DIAGONAL_LENGTH  1280.6248475f
-#define ARC_RADIUS_MM    400.0f
-#define ARC_LENGTH_MM    (PI_F * ARC_RADIUS_MM)
+#define DIAGONAL_ANGLE   0.6747409422f  /* atan2(800, 1000) ≈ 38.66 度 */
+#define INWARD_BIAS_RAD  0.008f         /* 对角线向半圆内侧微偏约 0.5 度，兼顾防漏线与顶点精度 */
 
-/* 四段固定为：直线、半圆、直线、半圆。这里只记录各段车头方向。 */
-static const float normal_heading[4] = {0, 0, -PI_F, -PI_F};
+/* 四段固定为：直线、半圆、直线、半圆。 */
+static const float normal_heading[4] = {0.0f, 0.0f, -PI_F, -PI_F};
 static const float cross_heading[4] = {
-    0, DIAGONAL_ANGLE, PI_F + 2 * DIAGONAL_ANGLE, PI_F + DIAGONAL_ANGLE
+    INWARD_BIAS_RAD,
+    DIAGONAL_ANGLE,
+    PI_F + 2.0f * DIAGONAL_ANGLE - INWARD_BIAS_RAD,
+    PI_F + DIAGONAL_ANGLE
 };
 
 static float angle_error(float angle)
 {
-    while (angle > PI_F) angle -= 2 * PI_F;
-    while (angle < -PI_F) angle += 2 * PI_F;
+    while (angle > PI_F) angle -= 2.0f * PI_F;
+    while (angle < -PI_F) angle += 2.0f * PI_F;
     return angle;
 }
 
-bool car_geometry_valid(const car_t *car)
-{
-    return car->geometry.left_mm_per_count > 0
-        && car->geometry.right_mm_per_count > 0 && car->geometry.track_mm > 0;
-}
-
-void car_init(car_t *car, car_geometry_t geometry)
+void car_init(car_t *car)
 {
     memset(car, 0, sizeof(*car));
-    car->geometry = geometry;
     car->task = 1;
     car->point = 'A';
 }
@@ -46,7 +40,7 @@ void car_stop(car_t *car)
 {
     car->state = CAR_IDLE;
     car->fault = CAR_OK;
-    car->left_target_mm_s = car->right_target_mm_s = 0;
+    car->left_pwm = car->right_pwm = 0;
 }
 
 void car_fail(car_t *car, car_fault_t fault)
@@ -56,29 +50,46 @@ void car_fail(car_t *car, car_fault_t fault)
     car->fault = fault;
 }
 
-/* 进入新路段：里程清零，设置本段的车头方向。 */
+/* 左转修正为正：左轮减 PWM、右轮加 PWM。转向量先夹到 ±base*ratio，ratio ≤ 1 故两轮不会为负（ratio=1 时单侧可为 0）；超限等比缩放。 */
+static void set_pwm(car_t *car, float base_pwm, float steering_pwm, float steering_limit_ratio)
+{
+    float max_steering_pwm = base_pwm * steering_limit_ratio;
+    if (steering_pwm > max_steering_pwm) steering_pwm = max_steering_pwm;
+    if (steering_pwm < -max_steering_pwm) steering_pwm = -max_steering_pwm;
+    float left_pwm = base_pwm - steering_pwm;
+    float right_pwm = base_pwm + steering_pwm;
+    float higher_pwm = fmaxf(left_pwm, right_pwm);
+    if (higher_pwm > MOTOR_PWM_LIMIT) {
+        /* 两轮用同一比例缩小 PWM，保留转弯时的左右轮比例。 */
+        float scale = MOTOR_PWM_LIMIT / higher_pwm;
+        left_pwm *= scale;
+        right_pwm *= scale;
+    }
+    car->left_pwm = (uint16_t)(left_pwm + 0.5f);
+    car->right_pwm = (uint16_t)(right_pwm + 0.5f);
+}
+
+/* 进入新路段：清零路段计时与寻线状态，设置本段目标航向。 */
 static void begin_segment(car_t *car)
 {
-    float heading = normal_heading[car->segment];
-    if (car->task >= 3) heading = cross_heading[car->segment];
+    float heading = car->task >= 3 ? cross_heading[car->segment] : normal_heading[car->segment];
     float error = angle_error(heading - car->yaw_rad);
     car->heading_rad = car->yaw_rad + error;
-    car->distance_mm = 0;
-    car->segment_ms = car->lost_line_ms = 0;
-    car->line_seen = car->line_previous_valid = false;
-    car->last_line_error = 0;
-    car->state = car->segment % 2 == 0 ? CAR_STRAIGHT : CAR_ARC;
-    if (fabsf(error) > 0.025f) car->state = CAR_TURN;
+    car->segment_ms = 0;
+    car->end_line_phase_ms = car->lost_line_ms = car->white_exit_ms = 0;
+    car->saw_white_this_segment = car->end_line_confirmed = car->line_seen = car->line_previous_valid = false;
+    car->last_line_error = 0.0f;
+    car->state = (car->segment % 2 == 0) ? CAR_STRAIGHT : CAR_ARC;
+    if (fabsf(error) > CAR_TURN_ENTER_ERROR_RAD) car->state = CAR_TURN;
 }
 
 bool car_start(car_t *car, uint8_t task, bool imu_ok)
 {
-    if (car_running(car) || task < 1 || task > 4) return false;
-    car_geometry_t geometry = car->geometry;
-    car_init(car, geometry);
+    if (car_running(car)) return false;
+    car_init(car);
     car->task = task;
-    if (!car_geometry_valid(car) || !imu_ok) {
-        car_fail(car, !imu_ok ? CAR_ERR_IMU : CAR_ERR_CONFIG);
+    if (!imu_ok) {
+        car_fail(car, CAR_ERR_IMU);
         return false;
     }
     car->point_events = 1;
@@ -86,7 +97,7 @@ bool car_start(car_t *car, uint8_t task, bool imu_ok)
     return true;
 }
 
-/* 到达 B/C/D/A 后换下一段，规定圈数走完就停车。 */
+/* 到达 B/C/D/A 后切换下一段，规定圈数走完即停车。 */
 static void reach_point(car_t *car)
 {
     const char *points = car->task <= 2 ? "ABCDA" : "ACBDA";
@@ -96,7 +107,7 @@ static void reach_point(car_t *car)
         car->segment = 0;
         ++car->laps_done;
     }
-    unsigned laps = car->task == 4 ? 4 : 1;
+    unsigned laps = car->task == 4 ? 4U : 1U;
     if (car->task == 1 || car->laps_done == laps) {
         car_stop(car);
         car->state = CAR_DONE;
@@ -105,134 +116,137 @@ static void reach_point(car_t *car)
     }
 }
 
-/* 左转修正为正：左轮慢一点，右轮快一点。两轮均不反转。 */
-static void set_speed(car_t *car, float speed, float correction)
+/* 直线：陀螺仪航向 PD 保直行；前置探头扫到终点黑线后继续前移到轮轴压点。 */
+static bool run_straight(car_t *car, const car_input_t *input)
 {
-    float limit = speed * 0.92f;
-    if (correction > limit) correction = limit;
-    if (correction < -limit) correction = -limit;
-    float left = speed - correction, right = speed + correction;
-    float faster = fmaxf(left, right);
-    if (faster > CAR_MAX_WHEEL_SPEED_MM_S) {
-        left *= CAR_MAX_WHEEL_SPEED_MM_S / faster;
-        right *= CAR_MAX_WHEEL_SPEED_MM_S / faster;
-    }
-    car->left_target_mm_s = left;
-    car->right_target_mm_s = right;
-}
+    if (input->line.mask == 0U) car->saw_white_this_segment = true;
 
-static void check_safety(car_t *car, const car_input_t *input)
-{
-    const uint32_t timeout_ms[4] = {30000, 60000, 80000, 240000};
-    if (car->elapsed_ms >= timeout_ms[car->task - 1]
-        || (car->state == CAR_TURN && car->segment_ms > 3000)) {
-        car_fail(car, CAR_ERR_TIMEOUT);
-        return;
+    if (car->saw_white_this_segment && car->segment_ms >= CAR_STRAIGHT_MIN_MS) {
+        if (car->end_line_confirmed) {
+            car->end_line_phase_ms += CONTROL_PERIOD_MS;
+            if (car->end_line_phase_ms >= CAR_STRAIGHT_HIT_COAST_MS) return true;
+        } else if (input->line.valid) {
+            car->end_line_phase_ms += CONTROL_PERIOD_MS;
+            if (car->end_line_phase_ms >= CAR_STRAIGHT_CONFIRM_MS) {
+                car->end_line_confirmed = true;
+                car->end_line_phase_ms = 0; /* 下一拍开始计前移时长。 */
+            }
+        } else {
+            car->end_line_phase_ms = 0; /* 无效读数打断连续确认，重新计时。 */
+        }
     }
-    const int32_t counts[2] = {input->left_count, input->right_count};
-    const float targets[2] = {car->left_target_mm_s, car->right_target_mm_s};
-    for (unsigned i = 0; i < 2; ++i) {
-        if (counts[i] < 0) car->reversed_ms[i] += CONTROL_PERIOD_MS;
-        if (counts[i] > 0) car->reversed_ms[i] = 0;
-        if (targets[i] > 60 && counts[i] == 0) car->stalled_ms[i] += CONTROL_PERIOD_MS;
-        else car->stalled_ms[i] = 0;
-        if (car->reversed_ms[i] >= 60) car_fail(car, CAR_ERR_DIRECTION);
-        if (car->stalled_ms[i] >= 1200) car_fail(car, CAR_ERR_STALL);
-        if (!car_running(car)) return;
+    /* 前移完成和限时同拍时，上面的到点判断优先。 */
+    if (car->segment_ms >= CAR_STRAIGHT_MAX_MS) {
+        car_fail(car, CAR_ERR_LINE);
+        return false;
     }
-}
 
-/* 直线：里程到终点就返回 true；陀螺仪负责纠偏。 */
-static bool run_straight(car_t *car, const car_input_t *input, float length, float stop_lead)
-{
-    float remaining = length - car->distance_mm - stop_lead;
-    if (remaining <= 0) return true;
-    float speed = CAR_STRAIGHT_SPEED_MM_S;
-    if (remaining < 120) speed = 80 + (speed - 80) * remaining / 120;
-    float error = angle_error(car->heading_rad - car->yaw_rad);
-    float correction = CAR_HEADING_KP * error - CAR_YAW_DAMPING * input->yaw_rate_rad_s;
-    set_speed(car, speed, correction);
+    uint32_t base_pwm = CAR_STRAIGHT_PWM;
+    if (car->elapsed_ms < CAR_START_RAMP_MS) {
+        uint32_t remaining_ms = CAR_START_RAMP_MS - car->elapsed_ms;
+        base_pwm = (CAR_START_PWM * remaining_ms + CAR_STRAIGHT_PWM * car->elapsed_ms)
+            / CAR_START_RAMP_MS;
+    }
+
+    float heading_error_rad = angle_error(car->heading_rad - car->yaw_rad);
+    float steering_pwm = CAR_HEADING_KP * heading_error_rad - CAR_HEADING_KD * input->yaw_rate_rad_s;
+    set_pwm(car, base_pwm, steering_pwm, 0.85f);
     return false;
 }
 
-/* 半圆：灰度纠偏，陀螺仪判断是否转过半圈。到终点返回 true。 */
-static bool run_arc(car_t *car, const car_input_t *input, float stop_lead)
+/* 半圆先给一个转弯差速，再用灰度偏差修正。出口可按灰度或转角判点。 */
+static bool run_arc(car_t *car, const car_input_t *input)
 {
-    int direction = -1; /* 普通路线顺时针；交叉路线 C->B 这一段逆时针。 */
-    if (car->task >= 3 && car->segment == 1) direction = 1;
-    float remaining = PI_F - direction * (car->yaw_rad - car->heading_rad);
-    bool travelled_enough = car->distance_mm > ARC_LENGTH_MM * 0.70f;
-    bool near_end = travelled_enough
-                 && remaining < CAR_SENSOR_FORWARD_MM / ARC_RADIUS_MM + 0.10f;
+    /* 左转取 +1，右转取 -1，沿本段方向转过的角度统一为正。 */
+    int turn_direction = (car->task >= 3 && car->segment == 1) ? 1 : -1;
+    float turned_rad = turn_direction * (car->yaw_rad - car->heading_rad);
+    float remaining_rad = PI_F - turned_rad;
+    bool in_exit_zone = car->line_seen && turned_rad >= CAR_ARC_EXIT_MIN_ANGLE_RAD;
 
     if (input->line.valid) {
         car->line_seen = true;
         car->lost_line_ms = 0;
+        car->white_exit_ms = 0;
+    } else if (in_exit_zone && input->line.mask == 0U) {
+        /* 出口区读到全白就累计离线时间，等前置探头离线后轮轴再前移一段。 */
+        car->white_exit_ms += CONTROL_PERIOD_MS;
+        if (car->white_exit_ms >= CAR_ARC_WHITE_EXIT_MS) {
+            /* 最后一次有效灰度的偏差较小时，用出口处的切向修正航向估计。 */
+            if (fabsf(car->last_line_error) <= 1.2f) {
+                /* 留约 2 度，补偿轮轴还没走到终点时剩下的转角。 */
+                float exit_yaw_rad = car->heading_rad + turn_direction * (PI_F - 0.035f);
+                car->yaw_rad += 0.65f * angle_error(exit_yaw_rad - car->yaw_rad);
+            }
+            return true;
+        }
     } else {
+        /* 其它无效灰度读数计入找线时间。刚入弯还没找到线时给更久。 */
         car->lost_line_ms += CONTROL_PERIOD_MS;
-        unsigned allowed = car->line_seen ? 150 : 800;
-        if (car->lost_line_ms >= allowed && !(car->line_seen && near_end)) {
+        unsigned line_search_limit_ms = car->line_seen ? CAR_ARC_LOST_LINE_MS : CAR_ARC_FIND_LINE_MS;
+        if (car->lost_line_ms >= line_search_limit_ms) {
             car_fail(car, CAR_ERR_LINE);
             return false;
         }
     }
-    if (remaining <= 0.015f + stop_lead / ARC_RADIUS_MM && travelled_enough && car->line_seen)
-        return true;
+    /* 跟到过线时，转角接近半圈也可直接判到点。 */
+    if (car->line_seen && remaining_rad <= CAR_ARC_ARRIVAL_MARGIN_RAD) return true;
 
-    float speed = remaining < 0.25f ? 100 : CAR_ARC_SPEED_MM_S;
-    float correction = direction * speed * car->geometry.track_mm / (2 * ARC_RADIUS_MM);
+    float base_pwm = remaining_rad < 0.30f ? CAR_ARC_PWM * 0.82f : CAR_ARC_PWM;
+    float steering_pwm = turn_direction * CAR_ARC_FF_PWM * (base_pwm / CAR_ARC_PWM);
     if (input->line.valid) {
-        float change = car->line_previous_valid ? input->line.error - car->last_line_error : 0;
-        correction += CAR_LINE_KP * input->line.error + CAR_LINE_KD * change;
+        /* 上一拍也有效时才算偏差变化，重新见线的第一拍只看当前偏差。 */
+        float line_error_change = car->line_previous_valid
+            ? (input->line.error - car->last_line_error) : 0.0f;
+        steering_pwm += CAR_LINE_KP * input->line.error + CAR_LINE_KD * line_error_change;
         car->last_line_error = input->line.error;
     }
     car->line_previous_valid = input->line.valid;
-    set_speed(car, speed, correction);
+    set_pwm(car, base_pwm, steering_pwm, 0.92f);
     return false;
 }
 
-/* 每 10ms 只做三步：更新数据、检查停车条件、执行当前动作。 */
 void car_tick(car_t *car, const car_input_t *input)
 {
-    /* 1. 更新陀螺仪角度和编码器里程。 */
     if (!input->imu_ok) {
         if (car_running(car)) car_fail(car, CAR_ERR_IMU);
         return;
     }
     car->yaw_rad += input->yaw_rate_rad_s * CONTROL_DT;
     if (!car_running(car)) return;
-    car->distance_mm += (input->left_count * car->geometry.left_mm_per_count
-                       + input->right_count * car->geometry.right_mm_per_count) / 2;
+
     car->elapsed_ms += CONTROL_PERIOD_MS;
     car->segment_ms += CONTROL_PERIOD_MS;
 
-    /* 2. 超时、堵转、反向计数或里程异常时停车。 */
-    check_safety(car, input);
-    if (!car_running(car)) return;
-    float length = ARC_LENGTH_MM;
-    if (car->segment % 2 == 0) length = car->task <= 2 ? 1000 : DIAGONAL_LENGTH;
-    if (car->distance_mm > length * 1.45f) {
-        car_fail(car, CAR_ERR_DISTANCE);
+    /* M1～M4 各有总限时，单次对准车头还有自己的限时。 */
+    const uint32_t task_timeout_ms[4] = {15000U, 35000U, 45000U, 180000U};
+    if (car->elapsed_ms >= task_timeout_ms[car->task - 1]
+        || (car->state == CAR_TURN && car->segment_ms > CAR_TURN_TIMEOUT_MS)) {
+        car_fail(car, CAR_ERR_TIMEOUT);
         return;
     }
 
-    /* 3. 先转到目标方向，再直行或循迹。 */
     if (car->state == CAR_TURN) {
-        float error = angle_error(car->heading_rad - car->yaw_rad);
-        if (fabsf(error) > 0.025f) {
-            float correction = CAR_TURN_SPEED_MM_S / 1.1f;
-            if (error < 0) correction = -correction;
-            set_speed(car, CAR_TURN_SPEED_MM_S, correction);
+        float heading_error_rad = angle_error(car->heading_rad - car->yaw_rad);
+        if (fabsf(heading_error_rad) > CAR_TURN_DONE_ERROR_RAD) {
+            float steering_pwm = CAR_HEADING_KP * heading_error_rad - CAR_HEADING_KD * input->yaw_rate_rad_s;
+            float min_turn_pwm = CAR_TURN_PWM * 0.85f;
+            if (heading_error_rad > 0.0f && steering_pwm < min_turn_pwm) {
+                steering_pwm = min_turn_pwm;
+            }
+            if (heading_error_rad < 0.0f && steering_pwm > -min_turn_pwm) {
+                steering_pwm = -min_turn_pwm;
+            }
+            /* 单侧轮近零速支点转向，最小化前冲半径且不反转 */
+            set_pwm(car, CAR_TURN_PWM, steering_pwm, 1.0f);
             return;
         }
-        car->state = car->segment % 2 == 0 ? CAR_STRAIGHT : CAR_ARC;
+        car->segment_ms = 0;
+        car->state = (car->segment % 2 == 0) ? CAR_STRAIGHT : CAR_ARC;
     }
-    unsigned laps = car->task == 4 ? 4 : 1;
-    bool final = car->task == 1 || (car->segment == 3 && car->laps_done + 1U == laps);
-    float stop_lead = final ? CAR_STOP_LEAD_MM : 0;
-    bool arrived;
-    if (car->state == CAR_STRAIGHT) arrived = run_straight(car, input, length, stop_lead);
-    else arrived = run_arc(car, input, stop_lead);
+
+    bool arrived = (car->state == CAR_STRAIGHT)
+        ? run_straight(car, input)
+        : run_arc(car, input);
     if (arrived) reach_point(car);
 }
 
@@ -244,6 +258,6 @@ const char *car_state_name(car_state_t state)
 
 const char *car_fault_name(car_fault_t fault)
 {
-    static const char *const names[] = {"OK", "CFG", "IMU", "LINE", "STALL", "DIR", "TIME", "DIST"};
+    static const char *const names[] = {"OK", "IMU", "LINE", "TIME"};
     return names[fault];
 }

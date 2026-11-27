@@ -1,40 +1,48 @@
 #ifndef APP_CONFIG_H
 #define APP_CONFIG_H
 
-/* 实测后填写，0 表示未标定，禁止启动路线。每圈计数按 A 相上升沿统计。 */
-#define CAR_WHEEL_DIAMETER_MM           0.0f
-#define CAR_LEFT_COUNTS_PER_WHEEL_REV   0.0f
-#define CAR_RIGHT_COUNTS_PER_WHEEL_REV  0.0f
-#define CAR_WHEEL_TRACK_MM              0.0f
-
-/* 电机、编码器前进为正；陀螺仪左转为正。 */
+/* 电机前进为正；陀螺仪左转为正（保留编码器方向宏仅用于兼容未启用的 encoder.c 编译）。 */
 #define MOTOR_LEFT_FORWARD_SIGN          1
 #define MOTOR_RIGHT_FORWARD_SIGN        -1
 #define ENCODER_LEFT_SIGN                1
 #define ENCODER_RIGHT_SIGN              -1
 #define IMU_YAW_SIGN                     1.0f
 #define MPU6050_ADDRESS                  0x68U
-#define LINE_BLACK_LEVEL                 0U
+#define LINE_BLACK_LEVEL                 1U  /* 灰度 DO：白色低电平，黑色高电平 */
 #define BUZZER_ACTIVE_LEVEL              1U
 
-/* 速度 PID 每 10ms 运行；KI 已包含采样周期。参数仅作为起调值。 */
+/* 控制周期 10ms，电机 PWM 满量程 4000。 */
 #define CONTROL_PERIOD_MS               10U
 #define CONTROL_DT                      0.01f
 #define MOTOR_PWM_LIMIT                 2800U
-#define SPEED_PID_KP                    45.0f
-#define SPEED_PID_KI                     6.0f
-#define SPEED_PID_KD                     0.0f
-#define SPEED_PID_IMAX                  2400.0f
+#define CAR_START_PWM                    500U  /* 起步基础 PWM */
+#define CAR_START_RAMP_MS                800U  /* 起步升到直线基础 PWM 的时间 */
+#define CAR_STRAIGHT_PWM                500U
+#define CAR_ARC_PWM                     1100U
+#define CAR_TURN_PWM                     700U
+#define CAR_ARC_FF_PWM                  180.0f /* 半圆曲率基础差速 PWM，按实车轮距微调 */
 
-/* 轮速单位 mm/s；航向误差单位 rad；灰度误差单位为探头间距。 */
-#define CAR_STRAIGHT_SPEED_MM_S         260.0f
-#define CAR_ARC_SPEED_MM_S              210.0f
-#define CAR_TURN_SPEED_MM_S             110.0f
-#define CAR_MAX_WHEEL_SPEED_MM_S        340.0f
-#define CAR_HEADING_KP                  300.0f
-#define CAR_YAW_DAMPING                  15.0f
-#define CAR_LINE_KP                     35.0f
-#define CAR_LINE_KD                     18.0f
-#define CAR_SENSOR_FORWARD_MM           50.0f /* 灰度排距轮轴的距离 */
-#define CAR_STOP_LEAD_MM                  0.0f /* 停车提前量，需实测 */
+/* 直线与转弯：陀螺仪航向 PD；半圆循迹：8 路灰度位置 PD（输出均为左右轮差速 PWM）。 */
+#define CAR_HEADING_KP                 1000.0f
+#define CAR_HEADING_KD                   90.0f
+#define CAR_LINE_KP                     190.0f
+#define CAR_LINE_KD                     125.0f
+
+/* 直线判点。先见白底，再确认终点黑线，最后让轮轴前移到终点。 */
+#define CAR_STRAIGHT_MIN_MS             800U   /* 从进入直线段开始计时。见过全白且到此时间才开始认终点。 */
+#define CAR_STRAIGHT_CONFIRM_MS          20U   /* 需要连续读到有效黑线的时间。10 ms 一拍，当前要两拍。 */
+#define CAR_STRAIGHT_MAX_MS            9000U   /* 直线整段限时，包含确认黑线后的前移。到限时仍没到点就报 LINE 并停车。 */
+#define CAR_STRAIGHT_HIT_COAST_MS       150U   /* 直线前置探头扫到黑线后继续前移到轮轴压点的时间 */
+
+/* 半圆判点与丢线保护。重新读到有效黑线时，清零出口和丢线计时。 */
+#define CAR_ARC_EXIT_MIN_ANGLE_RAD      2.55f   /* 跟到过黑线且转过约 146 度后，全白可以计作出口。 */
+#define CAR_ARC_WHITE_EXIT_MS           150U   /* 出口区读到全白的累计时间达到此值，判定到点。 */
+#define CAR_ARC_ARRIVAL_MARGIN_RAD     0.015f  /* 跟到过黑线后，离 180 度还差这么多时也可判到点。 */
+#define CAR_ARC_FIND_LINE_MS           1500U   /* 入弯还没找到黑线时，最多给多少找线时间。 */
+#define CAR_ARC_LOST_LINE_MS            700U   /* 跟到过黑线后，累计丢线达到此值就报 LINE。 */
+
+/* 换段时对准车头。进入转向和结束转向使用各自的误差门槛。 */
+#define CAR_TURN_ENTER_ERROR_RAD      0.035f  /* 目标航向误差大于此值，先转向。 */
+#define CAR_TURN_DONE_ERROR_RAD       0.030f  /* 转向中误差收敛到此值，开始下一段。 */
+#define CAR_TURN_TIMEOUT_MS            3000U   /* 单次转向用时超过此值，报 TIME。 */
 #endif
