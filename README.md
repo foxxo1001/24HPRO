@@ -25,12 +25,12 @@
 
 ## 怎么定位问题和调参
 
-先用 M1 看直线，再用 M2 看两个半圆。OLED 的 `G` 是八路灰度的十六进制读数，`P` 是上一个已确认的点，`T` 是任务累计秒数。串口每约 500 ms 打印一次状态、故障、左右轮 `pwm`、`gray` 和 `yaw10`。`yaw10` 的单位是 0.1 度，代码里带 `_rad` 的角度用弧度。
+先用 M1 看直线，再用 M2 看两个半圆。OLED 第三行的 8 位二进制掩码从左到右对应 OUT1～OUT8，`1` 表示该路读到黑线；`Y` 是航向角（度），`P` 是上一个已确认的点，`T` 是任务累计秒数。串口每约 500 ms 打印一次状态、故障、左右轮 `pwm`、`gray` 和 `yaw10`。`yaw10` 的单位是 0.1 度，代码里带 `_rad` 的角度用弧度。
 
 | 实车现象 | 先看哪里 | 参数或代码入口 |
 | --- | --- | --- |
-| 直线还没扫到 B 就报 `FAULT LINE` | 先确认车头朝向，再量从 A 到探头扫线的时间。白底应读到 `G00` | 直线慢查 `CAR_STRAIGHT_PWM`。整段允许的时间看 `CAR_STRAIGHT_MAX_MS`，其中包含确认黑线后的前移 |
-| 扫过 B 还是报 `FAULT LINE` | 在 CCS 看 `input.line.valid`、`car.saw_white_this_segment`、`car.end_line_confirmed`。默认要连续两帧有效读数才会确认 | 看 `run_straight()` 和 `CAR_STRAIGHT_CONFIRM_MS`。只让中间两路压黑应读到 `G18` |
+| 直线还没扫到 B 就报 `FAULT LINE` | 先确认车头朝向，再量从 A 到探头扫线的时间。白底应读到 `00000000` | 直线慢查 `CAR_STRAIGHT_PWM`。整段允许的时间看 `CAR_STRAIGHT_MAX_MS`，其中包含确认黑线后的前移 |
+| 扫过 B 还是报 `FAULT LINE` | 在 CCS 看 `input.line.valid`、`car.saw_white_this_segment`、`car.end_line_confirmed`。默认要连续两帧有效读数才会确认 | 看 `run_straight()` 和 `CAR_STRAIGHT_CONFIRM_MS`。只让中间两路压黑应读到 `00011000` |
 | 已到点，轮轴停早或停过 | M1 显示 `DONE OK`、`PB` 时，量轮轴离 B 多远 | 调 `CAR_STRAIGHT_HIT_COAST_MS`。同一速度下，值越大，确认终点线后前移越久 |
 | 半圆报 `FAULT LINE` | 看 `car.line_seen` 和 `car.lost_line_ms`。前者表示本段是否曾读到有效黑线，后者遇到有效黑线就清零 | 入弯还没找到线看 `CAR_ARC_FIND_LINE_MS`，跟到线后又丢线看 `CAR_ARC_LOST_LINE_MS` |
 | 半圆到点太早或太晚 | 在 `run_arc()` 的两个到点出口看走的是全白累计，还是转角接近 180 度 | 全白出口看 `CAR_ARC_EXIT_MIN_ANGLE_RAD` 和 `CAR_ARC_WHITE_EXIT_MS`，转角出口看 `CAR_ARC_ARRIVAL_MARGIN_RAD` |
@@ -60,7 +60,7 @@
 
 1. **电机方向**：架空测试时左右轮都应向前转，哪侧反了就改 `app_config.h` 中的 `MOTOR_LEFT_FORWARD_SIGN` 或 `MOTOR_RIGHT_FORWARD_SIGN`（`1` 或 `-1`）。
 2. **陀螺仪方向**：手拿小车原地逆时针（左转）90°，OLED 上的 `Y` 应变为约 `+90`；若为负则把 `IMU_YAW_SIGN` 改为 `-1.0f`。
-3. **8 路灰度顺序与电平**：从车头朝前看，`OUT1` 在最左边、`OUT8` 在最右边。白底显示 `G00`，仅中间两路压黑时显示 `G18`（`OUT4 + OUT5`）。
+3. **8 路灰度顺序与电平**：从车头朝前看，`OUT1` 在最左边、`OUT8` 在最右边。白底显示 `00000000`，仅中间两路压黑时显示 `00011000`（`OUT4 + OUT5`；串口 `gray` 仍是十六进制 `00` / `18`）。
    - 底板 `H1` 第 1 脚提供 `+5V`。`OUT1～OUT8` 接进 MCU 的信号高电平应在 `3.3V` 范围内。若模块为 `5V` 推挽输出，需做电平转换后再接入。
 4. **底板电源提醒**：`U5(XT60)` 需接 **2S/3S 锂电池（≥7.4V）** 以满足 DRV8870 的 `VM ≥ 6.5V` 要求；底板总输入串有 `F1`（`SMD2920-500-24` 自恢复保险丝），测试时避免长时间堵转以防保险丝保护动作。
 

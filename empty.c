@@ -105,6 +105,15 @@ static void show_row(unsigned y, const char *text)
     OLED_ShowString(0, y, (u8 *)text, 16);
 }
 
+/* 第三行：8 位二进制掩码从左到右对应 OUT1～OUT8（bit0 在最左），1 表示该路读到黑线。 */
+static void show_line_row(uint8_t mask, long yaw_deg)
+{
+    char row[17];
+    for (unsigned i = 0; i < 8; ++i) row[i] = (mask & (1U << i)) ? '1' : '0';
+    snprintf(row + 8, sizeof(row) - 8, " Y%+5ld", yaw_deg);
+    show_row(32, row);
+}
+
 static void show_status(void)
 {
     /* 只在复制状态快照时短暂关中断。 */
@@ -129,9 +138,7 @@ static void show_status(void)
     show_row(0, row);
     snprintf(row, sizeof(row), "PWM %4u %4u", (unsigned)status.left_pwm, (unsigned)status.right_pwm);
     show_row(16, row);
-    snprintf(row, sizeof(row), "G%02X Y%+5ld", (unsigned)sensors.line.mask,
-        (long)(status.yaw_rad * 57.2957795f));
-    show_row(32, row);
+    show_line_row(sensors.line.mask, (long)(status.yaw_rad * 57.2957795f));
     snprintf(row, sizeof(row), "L%u P%c T%lu", (unsigned)status.laps_done, status.point,
         (unsigned long)(status.elapsed_ms / 1000U));
     show_row(48, row);
