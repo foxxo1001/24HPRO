@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>循迹小车 遥测工作台</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#172d30;background:#f3f5f3;font:15px "Instrument Sans","Microsoft YaHei",sans-serif}header{background:#fff;border-bottom:1px solid #d6ddda}header>div,main{max-width:1380px;margin:auto;padding:0 clamp(16px,4vw,64px)}header>div,.row,.head,.actions,.legend,.foot{display:flex;align-items:center;gap:14px}header>div{height:68px;justify-content:space-between}.brand{font-weight:800;letter-spacing:.04em}.logo{display:inline-grid;place-items:center;width:32px;height:32px;background:#123e39;color:#9df4bf;border-radius:7px;margin-right:10px;vertical-align:middle}.mono,output,small,.chip,pre,select,.meta{font-family:"IBM Plex Mono",Consolas,monospace}.meta,small{font-size:12px;color:#536a69}.head{justify-content:space-between;flex-wrap:wrap;margin:30px 0 22px}h1,h2,p{margin:0}h1{font-size:clamp(27px,3vw,42px);letter-spacing:-.045em}.head p{color:#607370;margin-top:5px}.chip{padding:5px 10px;border-radius:20px;color:#175d47;background:#dcf2df;font-weight:bold}.chip:before{content:"● ";font-size:10px}button,select{font:inherit;background:white;color:inherit;border:1px solid #cbd5d0;padding:8px 13px;border-radius:6px;cursor:pointer}button:hover,select:hover{border-color:#247258}button.primary{background:#164b3c;color:white;border-color:#164b3c}.grid{display:grid;grid-template-columns:1.55fr 1fr;gap:16px}.card{border:1px solid #d6dfda;border-radius:12px;background:white;overflow:hidden}.pad{padding:20px 22px}h2{font-size:18px}.row,.foot{justify-content:space-between}.plot{background:#132f32;color:#effaf4;border-color:#132f32;display:flex;flex-direction:column}.plot .meta,.plot small{color:#b2c8c2}.plot select{color:#e4f3eb;background:#244346;border-color:#476061}.plot .field{flex:1;display:grid;align-items:center;background-image:radial-gradient(#47605e 1px,transparent 1px);background-size:14px 14px}.field svg{width:100%;height:240px}.foot{border-top:1px solid #385152;padding:13px 20px;font-size:13px;flex-wrap:wrap}.side{display:grid;gap:16px}.reading{display:flex;align-items:baseline;gap:7px}.reading output{font-size:40px;letter-spacing:-.06em}.reading small{letter-spacing:0}.r2{display:grid;grid-template-columns:1fr 1fr;gap:20px;margin-top:15px}.meter{height:5px;background:#e1eae5;border-radius:3px;overflow:hidden}.meter i{display:block;background:#239880;height:100%}.orange i{background:#d58a46}.sensor{margin:17px 0 10px;display:grid;grid-template-columns:repeat(8,1fr);gap:5px}.sensor span{text-align:center;color:#56706c;font:10px Consolas,monospace}.sensor b{display:block;background:#e9eeeb;color:#48625b;border-radius:4px;padding:9px 0;margin-bottom:5px;font-size:17px}.sensor .black{background:#235547;color:#d4ffd9}.bottom{margin-top:16px}.legend{font-size:12px}.legend b{color:#1d8874}.legend em{color:#ae692d;font-style:normal}canvas{display:block;width:100%;height:145px;margin-top:10px}.details{margin:15px 0 30px}summary{cursor:pointer;font-weight:bold}pre{max-height:170px;overflow:auto;background:#112c2e;color:#dcf1de;padding:15px;border-radius:6px}#notice{color:#994c22}#notice:not(:empty){padding-bottom:12px}.meta{letter-spacing:.07em}footer{border-top:1px solid #d5ddd8;padding:13px 0;color:#586e69;font-size:12px}.actions{flex-wrap:wrap}
+@media(max-width:780px){.grid{grid-template-columns:1fr}.side{grid-template-columns:1fr 1fr}.field svg{height:215px}.pad{padding:16px}.bottom{gap:12px}}@media(max-width:580px){.side{grid-template-columns:1fr}.head{margin-top:20px}.actions{gap:8px}header .meta{font-size:10px}.row{flex-wrap:wrap}.legend{gap:8px}}
+</style></head><body><header><div><span class="brand"><span class="logo">∿</span>循迹实验室</span><span class="meta">MSPM0G3507 / 双 DRV8870</span></div></header><main>
+<div class="head"><div><h1>小车遥测工作台</h1><p>路线任务、驱动输出与循迹反馈</p></div><div class="actions"><span id="source" class="chip">离线演示</span><button id="pause">暂停演示</button><button id="connect" class="primary">连接串口</button></div></div><p id="notice" role="status"></p>
+<div class="grid"><section class="card plot"><div class="row pad"><div><small>MISSION MAP</small><h2>任务路线</h2></div><select id="mode" aria-label="演示任务"><option>M1</option><option selected>M2</option><option>M3</option><option>M4</option></select></div><div class="field"><svg viewBox="0 0 600 248" role="img" aria-label="赛道规划图，A、B 为下方两点，D、C 为上方两点"><g fill="none" stroke-linecap="round"><path d="M200 201 A80 80 0 0 1 200 41 M400 201 A80 80 0 0 0 400 41" stroke="#547271" stroke-width="8"/><path id="straight" stroke="#96edb0" stroke-width="3" stroke-dasharray="7 6"/><path id="arcs" stroke="#96edb0" stroke-width="4"/></g><g id="nodes"></g><text x="300" y="237" fill="#b3c9c3" text-anchor="middle" font-family="monospace">AB · 1 000 mm</text></svg></div><div class="foot"><strong id="route"></strong><small>半圆 R 400 mm · 规划图</small></div></section>
+<div class="side"><section class="card pad"><div class="row"><h2>电机输出</h2><small>限幅 2800</small></div><div class="r2"><div><small>左轮 / L</small><div class="reading"><output id="left"></output></div><div class="meter"><i id="lm"></i></div></div><div><small>右轮 / R</small><div class="reading"><output id="right"></output></div><div class="meter orange"><i id="rm"></i></div></div></div></section>
+<section class="card pad"><div class="row"><h2>灰度传感器</h2><small id="hex"></small></div><div class="sensor" id="sensors"></div><small id="valid"></small></section></div></div>
+<div class="grid bottom"><section class="card pad"><div class="row"><h2>PWM 采样趋势</h2><div class="legend"><b>━ 左轮</b><em>━ 右轮</em><small>最近 60 帧</small></div></div><canvas id="chart" aria-label="最近六十帧左右轮 PWM 折线图"></canvas></section><section class="card pad"><div class="row"><h2>航向与状态</h2><small>MPU6050</small></div><div class="reading"><output id="yaw"></output><small>°</small></div><div class="r2"><div><small>运行状态</small><p id="state"></p></div><div><small>故障码</small><p id="fault"></p></div></div></section></div>
+<details class="card pad details"><summary>原始遥测帧</summary><pre id="log"></pre></details><footer>UART0 · 115200 8N1　 /　控制周期 10 ms　 /　串口上报约 500 ms</footer></main>
+<script>
+const el=id=>document.getElementById(id);
+const modes=['A → B','A → B → C → D → A','A → C → B → D → A','A → C → B → D → A　× 4'];
+const states={IDLE:'待机',TURN:'转向',STRAIGHT:'直行',ARC:'半圆循迹',DONE:'完成',FAULT:'故障'};
+const pins=[[200,201,'A'],[400,201,'B'],[400,41,'C'],[200,41,'D']];
+el('nodes').innerHTML=pins.map(([x,y,n])=>'<circle cx="'+x+'" cy="'+y+'" r="7" fill="#132f32" stroke="#e2f7d9" stroke-width="3"/><text x="'+x+'" y="'+(y+(y>100?24:-14))+'" fill="white" text-anchor="middle" font-family="monospace" font-weight="bold">'+n+'</text>').join('');
+function route(m){
+ el('mode').value='M'+m;el('route').textContent=modes[m-1];
+ el('straight').setAttribute('d',m<=2?'M200 201H400'+(m===2?' M400 41H200':''):'M200 201L400 41 M400 201L200 41');
+ el('arcs').setAttribute('d',m===1?'':'M400 201 A80 80 0 0 0 400 41 M200 201 A80 80 0 0 1 200 41');
+}
+let frames=[],lines=[],tick=0,paused=false,port=null,reader=null,closing=false;
+const pattern=/^M:([1-4]) (IDLE|TURN|STRAIGHT|ARC|DONE|FAULT) (OK|IMU|LINE|TIME) pwm:(\d+),(\d+) gray:([\dA-Fa-f]{2}) yaw10:(-?\d+)$/;
+function draw(){
+ const c=el('chart'),w=c.clientWidth,h=c.clientHeight,d=devicePixelRatio||1;
+ c.width=w*d;c.height=h*d;const g=c.getContext('2d');g.scale(d,d);g.font='11px Consolas,monospace';
+ const max=Math.max(1400,...frames.flat()),y=v=>h-12-v/max*(h-24);
+ for(const v of [0,Math.round(max/2),max]){g.fillStyle='#60716c';g.fillText(v,0,y(v)+3);g.strokeStyle='#dce5df';g.beginPath();g.moveTo(35,y(v));g.lineTo(w,y(v));g.stroke()}
+ for(const [i,color] of ['#198c75','#cb8041'].entries()){g.beginPath();g.strokeStyle=color;g.lineWidth=2;frames.forEach((f,j)=>{const x=36+j*(w-39)/59;j?g.lineTo(x,y(f[i])):g.moveTo(x,y(f[i]))});g.stroke()}
+}
+function consume(line,paint=true){
+ const a=pattern.exec(line);if(!a)return false;
+ const [,m,s,f,l,r,hex,angle]=a,mask=parseInt(hex,16);
+ frames.push([+l,+r]);if(frames.length>60)frames.shift();lines.push(line);if(lines.length>60)lines.shift();if(!paint)return true;
+ route(+m);el('left').value=l;el('right').value=r;el('lm').style.width=Math.min(100,l/28)+'%';el('rm').style.width=Math.min(100,r/28)+'%';
+ const bits=Array.from({length:8},(_,i)=>(mask>>i)&1);
+ el('hex').textContent='0x'+hex;el('sensors').innerHTML=bits.map((b,i)=>'<span><b class="'+(b?'black':'')+'">'+b+'</b>OUT'+(i+1)+'</span>').join('');
+ el('valid').textContent=mask===0?'全白 · 未检测到黑线':/^0*1{1,5}0*$/.test(bits.join(''))?'有效黑线 · 单组连续探头':'无效线型 · 多组或过宽';
+ el('yaw').value=(angle/10).toFixed(1);el('state').textContent=states[s]+' · '+s;el('fault').textContent=f;el('log').textContent=lines.slice().reverse().join('\n');draw();return true;
+}
+function demo(paint=true){
+ const m=+el('mode').value[1],arc=m>1&&Math.floor(tick/16)%2,base=arc?1100:500;
+ const diff=Math.round(Math.sin(tick*.53)*(arc?74:19)+(arc?180:0)),gray=arc?['18','18','10','38'][tick%4]:'00';
+ consume('M:'+m+' '+(arc?'ARC':'STRAIGHT')+' OK pwm:'+(base-diff)+','+(base+diff)+' gray:'+gray+' yaw10:'+Math.round(arc?(tick%16)*120:Math.sin(tick)*8),paint);tick++;
+}
+function seed(){frames=[];lines=[];tick=0;for(let i=0;i<60;i++)demo(i===59)}
+function clearLive(){frames=[];lines=[];for(const id of ['left','right','yaw'])el(id).value='—';for(const id of ['hex','valid','state','fault','route'])el(id).textContent='—';el('sensors').replaceChildren();el('log').textContent='';el('lm').style.width=el('rm').style.width='0';el('mode').selectedIndex=-1;el('arcs').removeAttribute('d');el('straight').removeAttribute('d');draw()}
+el('mode').onchange=seed;
+el('pause').onclick=()=>{paused=!paused;el('pause').textContent=paused?'继续演示':'暂停演示';el('source').textContent=paused?'演示已暂停':'离线演示'};
+setInterval(()=>{if(!port&&!paused)demo()},500);
+el('connect').onclick=async()=>{
+ const btn=el('connect');el('notice').textContent='';
+ if(port){closing=true;btn.disabled=true;if(reader)await reader.cancel();return}
+ if(!navigator.serial){el('notice').textContent='请在支持 Web Serial 的桌面版 Chrome 或 Edge 中打开本地 HTML 连接串口。';return}
+ btn.disabled=true;let opened=false;
+ try{const selected=await navigator.serial.requestPort();await selected.open({baudRate:115200,dataBits:8,stopBits:1,parity:'none'});port=selected;opened=true;closing=false;
+ el('mode').disabled=el('pause').disabled=true;clearLive();el('source').textContent='等待遥测帧';btn.textContent='断开串口';
+ const decoder=new TextDecoder();let buffer='';reader=port.readable.getReader();btn.disabled=false;
+ while(!closing){const {value,done}=await reader.read();if(done)break;buffer+=decoder.decode(value,{stream:true});const rows=buffer.split('\n');buffer=rows.pop();if(buffer.length>4096)buffer='';for(const row of rows)if(consume(row.trim()))el('source').textContent='实车串口'}
+ }catch(e){if(e.name!=='NotFoundError'&&!closing)el('notice').textContent='串口读取失败：'+e.message}
+ finally{if(reader){reader.releaseLock();reader=null}if(opened){try{await port.close()}catch{} port=null;el('mode').disabled=el('pause').disabled=false;el('mode').value='M2';seed();el('source').textContent=paused?'演示已暂停':'离线演示';if(!el('notice').textContent)el('notice').textContent='串口已断开，已返回离线演示。'}closing=false;btn.textContent='连接串口';btn.disabled=false}
+};
+seed();window.addEventListener('resize',draw);
+</script></body></html>

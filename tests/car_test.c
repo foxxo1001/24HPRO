@@ -69,6 +69,26 @@ static void basic_tests(void)
     assert(PID_calc(&pid, 100, 0) == 0 && pid.i_out == 0);
     PID_clear(&pid);
     assert(PID_calc(&pid, 5, 0) == 0);
+
+    /* M2 确认黑线后下一拍入弯；M1 仍保留到点前移。 */
+    car_init(&car);
+    assert(car_start(&car, 2, true));
+    car.saw_white_this_segment = true;
+    car.segment_ms = CAR_STRAIGHT_MIN_MS;
+    car.end_line_confirmed = true;
+    car.end_line_phase_ms = CAR_STRAIGHT_CONFIRM_MS;
+    in = (car_input_t){.imu_ok = true, .line = line_decode(0x18)};
+    car_tick(&car, &in);
+    assert(car.segment == 1 && car.state == CAR_ARC);
+
+    car_init(&car);
+    assert(car_start(&car, 1, true));
+    car.saw_white_this_segment = true;
+    car.segment_ms = CAR_STRAIGHT_MIN_MS;
+    car.end_line_confirmed = true;
+    car.end_line_phase_ms = CAR_STRAIGHT_CONFIRM_MS;
+    car_tick(&car, &in);
+    assert(car.segment == 0 && car.state == CAR_STRAIGHT);
 }
 
 /* 独立的场地几何模型：8 路灰度（间距 12mm），黑线只在左右半圆上，直线区全白。 */

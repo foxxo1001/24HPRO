@@ -116,23 +116,28 @@ static void reach_point(car_t *car)
     }
 }
 
-/* 直线：陀螺仪航向 PD 保直行；前置探头扫到终点黑线后继续前移到轮轴压点。 */
+/* 直线：陀螺仪航向 PD 保直行；M1 到点前移停车，M2～M4 确认黑线后及时入弯。 */
 static bool run_straight(car_t *car, const car_input_t *input)
 {
     if (input->line.mask == 0U) car->saw_white_this_segment = true;
 
     if (car->saw_white_this_segment && car->segment_ms >= CAR_STRAIGHT_MIN_MS) {
+        const uint32_t coast_ms = car->task == 1
+            ? CAR_STRAIGHT_HIT_COAST_MS : CAR_STRAIGHT_TO_ARC_COAST_MS;
         if (car->end_line_confirmed) {
             car->end_line_phase_ms += CONTROL_PERIOD_MS;
-            if (car->end_line_phase_ms >= CAR_STRAIGHT_HIT_COAST_MS) return true;
+            if (car->end_line_phase_ms >= coast_ms)
+            {
+                return true;
+            }
         } else if (input->line.valid) {
             car->end_line_phase_ms += CONTROL_PERIOD_MS;
             if (car->end_line_phase_ms >= CAR_STRAIGHT_CONFIRM_MS) {
                 car->end_line_confirmed = true;
-                car->end_line_phase_ms = 0; /* 下一拍开始计前移时长。 */
+                car->end_line_phase_ms = 0;
             }
         } else {
-            car->end_line_phase_ms = 0; /* 无效读数打断连续确认，重新计时。 */
+            car->end_line_phase_ms = 0;
         }
     }
     /* 前移完成和限时同拍时，上面的到点判断优先。 */

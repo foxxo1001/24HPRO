@@ -3,36 +3,37 @@
 
 /* 电机前进为正；陀螺仪左转为正（保留编码器方向宏仅用于兼容未启用的 encoder.c 编译）。 */
 #define MOTOR_LEFT_FORWARD_SIGN          1
-#define MOTOR_RIGHT_FORWARD_SIGN        -1
+#define MOTOR_RIGHT_FORWARD_SIGN         1
 #define ENCODER_LEFT_SIGN                1
 #define ENCODER_RIGHT_SIGN              -1
 #define IMU_YAW_SIGN                     1.0f
 #define MPU6050_ADDRESS                  0x68U
-#define LINE_BLACK_LEVEL                 1U  /* 灰度 DO：白色低电平，黑色高电平 */
+#define LINE_BLACK_LEVEL                 0U  /* 灰度 DO：白色低电平，黑色高电平 */
 #define BUZZER_ACTIVE_LEVEL              1U
 
 /* 控制周期 10ms，电机 PWM 满量程 4000。 */
 #define CONTROL_PERIOD_MS               10U
 #define CONTROL_DT                      0.01f
 #define MOTOR_PWM_LIMIT                 2800U
-#define CAR_START_PWM                    500U  /* 起步基础 PWM */
+#define CAR_START_PWM                    800U  /* 起步基础 PWM */
 #define CAR_START_RAMP_MS                800U  /* 起步升到直线基础 PWM 的时间 */
-#define CAR_STRAIGHT_PWM                500U
-#define CAR_ARC_PWM                     1100U
-#define CAR_TURN_PWM                     700U
+#define CAR_STRAIGHT_PWM                1000U
+#define CAR_ARC_PWM                     800U
+#define CAR_TURN_PWM                     500U
 #define CAR_ARC_FF_PWM                  180.0f /* 半圆曲率基础差速 PWM，按实车轮距微调 */
 
 /* 直线与转弯：陀螺仪航向 PD；半圆循迹：8 路灰度位置 PD（输出均为左右轮差速 PWM）。 */
 #define CAR_HEADING_KP                 1000.0f
 #define CAR_HEADING_KD                   90.0f
-#define CAR_LINE_KP                     190.0f
+#define CAR_LINE_KP                     500.0f
 #define CAR_LINE_KD                     125.0f
 
-/* 直线判点。先见白底，再确认终点黑线，最后让轮轴前移到终点。 */
+/* 直线判点。先见白底，再确认终点黑线；M1 继续前移到轮轴压点，M2～M4 及时入弯。 */
 #define CAR_STRAIGHT_MIN_MS             800U   /* 从进入直线段开始计时。见过全白且到此时间才开始认终点。 */
 #define CAR_STRAIGHT_CONFIRM_MS          20U   /* 需要连续读到有效黑线的时间。10 ms 一拍，当前要两拍。 */
 #define CAR_STRAIGHT_MAX_MS            9000U   /* 直线整段限时，包含确认黑线后的前移。到限时仍没到点就报 LINE 并停车。 */
-#define CAR_STRAIGHT_HIT_COAST_MS       150U   /* 直线前置探头扫到黑线后继续前移到轮轴压点的时间 */
+#define CAR_STRAIGHT_HIT_COAST_MS       150U   /* M1 确认黑线后继续前移到轮轴压点的时间 */
+#define CAR_STRAIGHT_TO_ARC_COAST_MS      0U   /* M2～M4 确认黑线后的入弯前移；0=下一拍入弯 */
 
 /* 半圆判点与丢线保护。重新读到有效黑线时，清零出口和丢线计时。 */
 #define CAR_ARC_EXIT_MIN_ANGLE_RAD      2.55f   /* 跟到过黑线且转过约 146 度后，全白可以计作出口。 */

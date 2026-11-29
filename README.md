@@ -32,6 +32,7 @@
 | 直线还没扫到 B 就报 `FAULT LINE` | 先确认车头朝向，再量从 A 到探头扫线的时间。白底应读到 `00000000` | 直线慢查 `CAR_STRAIGHT_PWM`。整段允许的时间看 `CAR_STRAIGHT_MAX_MS`，其中包含确认黑线后的前移 |
 | 扫过 B 还是报 `FAULT LINE` | 在 CCS 看 `input.line.valid`、`car.saw_white_this_segment`、`car.end_line_confirmed`。默认要连续两帧有效读数才会确认 | 看 `run_straight()` 和 `CAR_STRAIGHT_CONFIRM_MS`。只让中间两路压黑应读到 `00011000` |
 | 已到点，轮轴停早或停过 | M1 显示 `DONE OK`、`PB` 时，量轮轴离 B 多远 | 调 `CAR_STRAIGHT_HIT_COAST_MS`。同一速度下，值越大，确认终点线后前移越久 |
+| M2～M4 到直线终点后先直冲一截再入弯 | 看车是入弯位置过晚，还是入弯后半径仍然过大 | 入弯过晚调 `CAR_STRAIGHT_TO_ARC_COAST_MS`；默认 `0`，确认黑线后下一拍进入 `ARC`，不额外前移 |
 | 半圆报 `FAULT LINE` | 看 `car.line_seen` 和 `car.lost_line_ms`。前者表示本段是否曾读到有效黑线，后者遇到有效黑线就清零 | 入弯还没找到线看 `CAR_ARC_FIND_LINE_MS`，跟到线后又丢线看 `CAR_ARC_LOST_LINE_MS` |
 | 半圆到点太早或太晚 | 在 `run_arc()` 的两个到点出口看走的是全白累计，还是转角接近 180 度 | 全白出口看 `CAR_ARC_EXIT_MIN_ANGLE_RAD` 和 `CAR_ARC_WHITE_EXIT_MS`，转角出口看 `CAR_ARC_ARRIVAL_MARGIN_RAD` |
 | 转向没完成就报 `FAULT TIME` | 在超时判断处看 `car.elapsed_ms`、`car.segment_ms` 和 `car.state`，区分整项超时和单次转向超时 | 看 `car_tick()` 里的 `task_timeout_ms` 和 `CAR_TURN_TIMEOUT_MS` |

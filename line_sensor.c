@@ -25,7 +25,6 @@ line_sample_t line_decode(uint8_t mask)
     if (line.valid) line.error = black_position_sum / (float)black_sensor_count;
     return line;
 }
-
 line_sample_t line_sensor_read(void)
 {
     const uint32_t levels[8] = {
