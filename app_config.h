@@ -20,7 +20,7 @@
 #define CAR_STRAIGHT_PWM                1000U
 #define CAR_ARC_PWM                     800U
 #define CAR_TURN_PWM                     500U
-#define CAR_ARC_FF_PWM                  180.0f /* 半圆曲率基础差速 PWM，按实车轮距微调 */
+#define CAR_ARC_FF_PWM                  200.0f /* 半圆曲率基础差速 PWM，按实车轮距微调 */
 
 /* 直线与转弯：陀螺仪航向 PD；半圆循迹：8 路灰度位置 PD（输出均为左右轮差速 PWM）。 */
 #define CAR_HEADING_KP                 1000.0f
