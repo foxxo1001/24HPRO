@@ -8,7 +8,7 @@
 #define ENCODER_RIGHT_SIGN              -1
 #define IMU_YAW_SIGN                     1.0f
 #define MPU6050_ADDRESS                  0x68U
-#define LINE_BLACK_LEVEL                 0U  /* 灰度 DO：白色低电平，黑色高电平 */
+#define LINE_BLACK_LEVEL                 0U  /* 探头压黑时的 GPIO 电平：0=低，1=高。 */
 #define BUZZER_ACTIVE_LEVEL              1U
 
 /* 控制周期 10ms，电机 PWM 满量程 4000。 */
@@ -18,9 +18,11 @@
 #define CAR_START_PWM                    800U  /* 起步基础 PWM */
 #define CAR_START_RAMP_MS                800U  /* 起步升到直线基础 PWM 的时间 */
 #define CAR_STRAIGHT_PWM                1000U
-#define CAR_ARC_PWM                     800U
-#define CAR_TURN_PWM                     500U
+#define CAR_ARC_PWM                     900U
+#define CAR_TURN_PWM                     800U
 #define CAR_ARC_FF_PWM                  200.0f /* 半圆曲率基础差速 PWM，按实车轮距微调 */
+#define CAR_NORMAL_ARC_STEER_RATIO       0.65f /* 普通路线限制端线瞬态差速，避免单侧轮近停 */
+#define CAR_CROSS_ARC_RECOVERY_SPEED_RATIO 0.80f /* M3/M4 偏离线中央或短时丢线时的前进 PWM 比例。 */
 
 /* 直线与转弯：陀螺仪航向 PD；半圆循迹：8 路灰度位置 PD（输出均为左右轮差速 PWM）。 */
 #define CAR_HEADING_KP                 1000.0f
@@ -36,13 +38,14 @@
 #define CAR_STRAIGHT_TO_ARC_COAST_MS      0U   /* M2～M4 确认黑线后的入弯前移；0=下一拍入弯 */
 
 /* 半圆判点与丢线保护。重新读到有效黑线时，清零出口和丢线计时。 */
-#define CAR_ARC_EXIT_MIN_ANGLE_RAD      2.55f   /* 跟到过黑线且转过约 146 度后，全白可以计作出口。 */
-#define CAR_ARC_WHITE_EXIT_MS           150U   /* 出口区读到全白的累计时间达到此值，判定到点。 */
-#define CAR_ARC_ARRIVAL_MARGIN_RAD     0.015f  /* 跟到过黑线后，离 180 度还差这么多时也可判到点。 */
+#define CAR_ARC_EXIT_MIN_ANGLE_RAD      2.92f  /* 约 167° 后才接受从线中央驶入全白的出口。 */
+#define CAR_ARC_CENTER_ERROR_MAX        1.0f   /* 黑线中心距探头阵列中心最多一格。 */
+#define CAR_ARC_WHITE_EXIT_MS           150U   /* 合格的出口须连续全白这么久。 */
+#define CAR_ARC_ARRIVAL_MARGIN_RAD     0.015f  /* 连续跟线且本拍居中，离 180 度还差这么多时也可判到点。 */
 #define CAR_ARC_FIND_LINE_MS           1500U   /* 入弯还没找到黑线时，最多给多少找线时间。 */
 #define CAR_ARC_LOST_LINE_MS            700U   /* 跟到过黑线后，累计丢线达到此值就报 LINE。 */
 
-/* 换段时对准车头。进入转向和结束转向使用各自的误差门槛。 */
+/* 交叉路线换段时对准车头。进入转向和结束转向使用各自的误差门槛。 */
 #define CAR_TURN_ENTER_ERROR_RAD      0.035f  /* 目标航向误差大于此值，先转向。 */
 #define CAR_TURN_DONE_ERROR_RAD       0.030f  /* 转向中误差收敛到此值，开始下一段。 */
 #define CAR_TURN_TIMEOUT_MS            3000U   /* 单次转向用时超过此值，报 TIME。 */

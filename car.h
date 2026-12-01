@@ -7,13 +7,16 @@
 typedef enum {
     CAR_IDLE,       /* 待机 */
     CAR_TURN,       /* 转到下一段方向 */
-    CAR_STRAIGHT,   /* 陀螺仪 PD 保持直行，见黑线到点 */
+    CAR_STRAIGHT,   /* 陀螺仪 PD 保持直行，见白线到点 */
     CAR_ARC,        /* 灰度 PD 循迹走半圆，离线/转满半圈到点 */
     CAR_DONE, CAR_FAULT
 } car_state_t;
 
 typedef enum {
-    CAR_OK, CAR_ERR_IMU, CAR_ERR_LINE, CAR_ERR_TIMEOUT
+  CAR_OK, 
+  CAR_ERR_IMU,
+  CAR_ERR_LINE, 
+  CAR_ERR_TIMEOUT
 } car_fault_t;
 
 typedef struct {

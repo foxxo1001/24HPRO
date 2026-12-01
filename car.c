@@ -80,7 +80,7 @@ static void begin_segment(car_t *car)
     car->saw_white_this_segment = car->end_line_confirmed = car->line_seen = car->line_previous_valid = false;
     car->last_line_error = 0.0f;
     car->state = (car->segment % 2 == 0) ? CAR_STRAIGHT : CAR_ARC;
-    if (fabsf(error) > CAR_TURN_ENTER_ERROR_RAD) car->state = CAR_TURN;
+    if (car->task >= 3 && fabsf(error) > CAR_TURN_ENTER_ERROR_RAD) car->state = CAR_TURN;
 }
 
 bool car_start(car_t *car, uint8_t task, bool imu_ok)
@@ -166,26 +166,30 @@ static bool run_arc(car_t *car, const car_input_t *input)
     int turn_direction = (car->task >= 3 && car->segment == 1) ? 1 : -1;
     float turned_rad = turn_direction * (car->yaw_rad - car->heading_rad);
     float remaining_rad = PI_F - turned_rad;
-    bool in_exit_zone = car->line_seen && turned_rad >= CAR_ARC_EXIT_MIN_ANGLE_RAD;
-
     if (input->line.valid) {
         car->line_seen = true;
         car->lost_line_ms = 0;
         car->white_exit_ms = 0;
-    } else if (in_exit_zone && input->line.mask == 0U) {
-        /* 出口区读到全白就累计离线时间，等前置探头离线后轮轴再前移一段。 */
-        car->white_exit_ms += CONTROL_PERIOD_MS;
-        if (car->white_exit_ms >= CAR_ARC_WHITE_EXIT_MS) {
-            /* 最后一次有效灰度的偏差较小时，用出口处的切向修正航向估计。 */
-            if (fabsf(car->last_line_error) <= 1.2f) {
-                /* 留约 2 度，补偿轮轴还没走到终点时剩下的转角。 */
+        /* 角度备用出口须连续跟到黑线，并且本拍居中。 */
+        if (car->line_previous_valid && remaining_rad <= CAR_ARC_ARRIVAL_MARGIN_RAD
+            && fabsf(input->line.error) <= CAR_ARC_CENTER_ERROR_MAX) return true;
+    } else {
+        /* 全白必须始于出口区内的一次居中读数。失线后再转进出口区仍按丢线处理。 */
+        bool left_centered_line = car->line_previous_valid
+            && fabsf(car->last_line_error) <= CAR_ARC_CENTER_ERROR_MAX;
+        if (input->line.mask == 0U && turned_rad >= CAR_ARC_EXIT_MIN_ANGLE_RAD
+            && (left_centered_line || car->white_exit_ms > 0)) {
+            car->white_exit_ms += CONTROL_PERIOD_MS;
+            if (car->white_exit_ms >= CAR_ARC_WHITE_EXIT_MS) {
+                /* 用出口切向校正漂移，留约 2° 补偿轮轴到终点的距离。 */
                 float exit_yaw_rad = car->heading_rad + turn_direction * (PI_F - 0.035f);
                 car->yaw_rad += 0.65f * angle_error(exit_yaw_rad - car->yaw_rad);
+                return true;
             }
-            return true;
+        } else {
+            car->white_exit_ms = 0;
         }
-    } else {
-        /* 其它无效灰度读数计入找线时间。刚入弯还没找到线时给更久。 */
+        /* 无效读数统一计时，包括中途被打断的出口候选。 */
         car->lost_line_ms += CONTROL_PERIOD_MS;
         unsigned line_search_limit_ms = car->line_seen ? CAR_ARC_LOST_LINE_MS : CAR_ARC_FIND_LINE_MS;
         if (car->lost_line_ms >= line_search_limit_ms) {
@@ -193,20 +197,27 @@ static bool run_arc(car_t *car, const car_input_t *input)
             return false;
         }
     }
-    /* 跟到过线时，转角接近半圈也可直接判到点。 */
-    if (car->line_seen && remaining_rad <= CAR_ARC_ARRIVAL_MARGIN_RAD) return true;
-
     float base_pwm = remaining_rad < 0.30f ? CAR_ARC_PWM * 0.82f : CAR_ARC_PWM;
     float steering_pwm = turn_direction * CAR_ARC_FF_PWM * (base_pwm / CAR_ARC_PWM);
+    if (car->task >= 3 && car->line_seen &&
+        (fabsf(car->last_line_error) >= CAR_ARC_CENTER_ERROR_MAX || !input->line.valid)) {
+        /* 保留原曲线前馈，减小前进量。用上一帧有效偏差避开刚入弯的端线瞬态。 */
+        base_pwm *= CAR_CROSS_ARC_RECOVERY_SPEED_RATIO;
+    }
     if (input->line.valid) {
         /* 上一拍也有效时才算偏差变化，重新见线的第一拍只看当前偏差。 */
         float line_error_change = car->line_previous_valid
             ? (input->line.error - car->last_line_error) : 0.0f;
         steering_pwm += CAR_LINE_KP * input->line.error + CAR_LINE_KD * line_error_change;
         car->last_line_error = input->line.error;
+    } else if (input->line.mask == 0U && car->line_seen
+        && fabsf(car->last_line_error) > CAR_ARC_CENTER_ERROR_MAX) {
+        /* 从一侧滑出探头时，继续朝最后见线的一侧找线；找线仍受上面的超时保护。 */
+        steering_pwm += CAR_LINE_KP * car->last_line_error;
     }
     car->line_previous_valid = input->line.valid;
-    set_pwm(car, base_pwm, steering_pwm, 0.92f);
+    float steering_limit_ratio = car->task <= 2 ? CAR_NORMAL_ARC_STEER_RATIO : 0.92f;
+    set_pwm(car, base_pwm, steering_pwm, steering_limit_ratio);
     return false;
 }
 

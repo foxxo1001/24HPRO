@@ -24,14 +24,13 @@ static bool bus_idle(void)
     for (unsigned us = 0; us < 1000U; ++us) {
         if ((DL_I2C_getControllerStatus(IMU_INST) & DL_I2C_CONTROLLER_STATUS_IDLE) != 0U)
             return true;
-        delay_cycles(CPUCLK_FREQ / 1000000U);
+        delay_cycles(CPUCLK_FREQ / 1000000U); /*1us*/
     }
     return false;
 }
 
 /* 启动一次传输并等硬件做完；超时就把控制器复位。 */
-static bool run_transfer(DL_I2C_CONTROLLER_DIRECTION direction, uint16_t length,
-    DL_I2C_CONTROLLER_STOP stop, uint32_t done)
+static bool run_transfer(DL_I2C_CONTROLLER_DIRECTION direction, uint16_t length, DL_I2C_CONTROLLER_STOP stop, uint32_t done)
 {
     DL_I2C_clearInterruptStatus(IMU_INST, done);
     DL_I2C_startControllerTransferAdvanced(IMU_INST, MPU6050_ADDRESS, direction, length,
@@ -48,6 +47,7 @@ static bool write_reg(uint8_t reg, uint8_t value)
 {
     uint8_t data[2] = {reg, value};
     if (!bus_idle()) return false;
+    DL_I2C_flushControllerTXFIFO(IMU_INST);
     DL_I2C_fillControllerTXFIFO(IMU_INST, data, 2);
     return run_transfer(DL_I2C_CONTROLLER_DIRECTION_TX, 2, DL_I2C_CONTROLLER_STOP_ENABLE,
         DL_I2C_INTERRUPT_CONTROLLER_TX_DONE);
@@ -57,6 +57,8 @@ static bool write_reg(uint8_t reg, uint8_t value)
 static bool read_regs(uint8_t reg, uint8_t *data, unsigned length)
 {
     if (!bus_idle()) return false;
+    DL_I2C_flushControllerTXFIFO(IMU_INST);
+    DL_I2C_flushControllerRXFIFO(IMU_INST);
     DL_I2C_fillControllerTXFIFO(IMU_INST, &reg, 1);
     if (!run_transfer(DL_I2C_CONTROLLER_DIRECTION_TX, 1, DL_I2C_CONTROLLER_STOP_DISABLE,
             DL_I2C_INTERRUPT_CONTROLLER_TX_DONE)) return false;

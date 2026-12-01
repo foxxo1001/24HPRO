@@ -33,8 +33,9 @@
 | 扫过 B 还是报 `FAULT LINE` | 在 CCS 看 `input.line.valid`、`car.saw_white_this_segment`、`car.end_line_confirmed`。默认要连续两帧有效读数才会确认 | 看 `run_straight()` 和 `CAR_STRAIGHT_CONFIRM_MS`。只让中间两路压黑应读到 `00011000` |
 | 已到点，轮轴停早或停过 | M1 显示 `DONE OK`、`PB` 时，量轮轴离 B 多远 | 调 `CAR_STRAIGHT_HIT_COAST_MS`。同一速度下，值越大，确认终点线后前移越久 |
 | M2～M4 到直线终点后先直冲一截再入弯 | 看车是入弯位置过晚，还是入弯后半径仍然过大 | 入弯过晚调 `CAR_STRAIGHT_TO_ARC_COAST_MS`；默认 `0`，确认黑线后下一拍进入 `ARC`，不额外前移 |
-| 半圆报 `FAULT LINE` | 看 `car.line_seen` 和 `car.lost_line_ms`。前者表示本段是否曾读到有效黑线，后者遇到有效黑线就清零 | 入弯还没找到线看 `CAR_ARC_FIND_LINE_MS`，跟到线后又丢线看 `CAR_ARC_LOST_LINE_MS` |
-| 半圆到点太早或太晚 | 在 `run_arc()` 的两个到点出口看走的是全白累计，还是转角接近 180 度 | 全白出口看 `CAR_ARC_EXIT_MIN_ANGLE_RAD` 和 `CAR_ARC_WHITE_EXIT_MS`，转角出口看 `CAR_ARC_ARRIVAL_MARGIN_RAD` |
+| M3/M4 半圆往外跑 | 看黑线是否逐步移到弯内一侧探头。偏离一格或跟线后丢线时，程序把前进 PWM 降至 80%，保留原来的弯道前馈 | `CAR_CROSS_ARC_RECOVERY_SPEED_RATIO` 控制降速幅度，`CAR_ARC_FF_PWM` 控制基础差速 |
+| 半圆报 `FAULT LINE` | 看 `car.line_seen` 和 `car.lost_line_ms`。从一侧脱线后，程序按末次偏差找线，重新见线后清零计时 | 入弯还没找到线看 `CAR_ARC_FIND_LINE_MS`，跟到线后又丢线看 `CAR_ARC_LOST_LINE_MS` |
+| 半圆到点太早或太晚 | 出口要求转过约 167° 后从居中黑线进入连续全白 150 ms。另一个出口要求连续跟到线、本拍居中且接近 180° | 看 `CAR_ARC_EXIT_MIN_ANGLE_RAD`、`CAR_ARC_WHITE_EXIT_MS` 和 `CAR_ARC_ARRIVAL_MARGIN_RAD` |
 | 转向没完成就报 `FAULT TIME` | 在超时判断处看 `car.elapsed_ms`、`car.segment_ms` 和 `car.state`，区分整项超时和单次转向超时 | 看 `car_tick()` 里的 `task_timeout_ms` 和 `CAR_TURN_TIMEOUT_MS` |
 
 故障停车后状态会显示 `FAULT`。可以回看故障前的串口状态，或用 CCS 的 `car.segment` 确认段号。`0`、`2` 为直线，`1`、`3` 为半圆。换段转向时，段号指即将进入的路段。需要打断点时先把驱动轮架空，断点可放在 `car_fail()` 看传入的故障码和调用位置。调参时每次改一项，记录到点状态和轮轴停车位置。
@@ -76,4 +77,4 @@
 
 固件输出为 `.build/basic_car.out` 和 `.build/basic_car.bin`。
 
-当前默认参数下，电脑仿真在 M1 的 **9 秒**处报 `FAULT LINE`，仿真中的探头此时还没扫到 B 点。实车出现同样的提示时，先量探头到线的时间，再用上面的调试表检查灰度和直线限时。
+测试包含正常路线、M3 两个半圆中短暂遮住探头、弯道转向响应减弱，以及持续丢线后的停车保护。结果中的 `max_point_error` 是提示到点时轮轴中心到顶点的最大距离。实车还要按车身实际轮廓检查沿弧是否压线、各顶点提示时是否覆盖该点，以及刹停后是否覆盖终点。

@@ -89,6 +89,71 @@ static void basic_tests(void)
     car.end_line_phase_ms = CAR_STRAIGHT_CONFIRM_MS;
     car_tick(&car, &in);
     assert(car.segment == 0 && car.state == CAR_STRAIGHT);
+
+    /* M2 的普通路线切向连续，C 点出口残差应由直线 PD 修正，不能触发支点转向。 */
+    car_init(&car);
+    assert(car_start(&car, 2, true));
+    car.state = CAR_ARC;
+    car.segment = 1;
+    car.yaw_rad = -3.10f;
+    car.heading_rad = 0.0f;
+    car.line_seen = true;
+    car.white_exit_ms = CAR_ARC_WHITE_EXIT_MS - CONTROL_PERIOD_MS;
+    in = (car_input_t){.imu_ok = true};
+    car_tick(&car, &in);
+    assert(car.point == 'C' && car.segment == 2 && car.state == CAR_STRAIGHT);
+
+    /* 交叉路线仍需在换段时对准新的对角线方向。 */
+    car_init(&car);
+    assert(car_start(&car, 3, true));
+    car.state = CAR_ARC;
+    car.segment = 1;
+    car.yaw_rad = 3.10f;
+    car.heading_rad = 0.0f;
+    car.line_seen = true;
+    car.white_exit_ms = CAR_ARC_WHITE_EXIT_MS - CONTROL_PERIOD_MS;
+    car_tick(&car, &in);
+    assert(car.point == 'B' && car.segment == 2 && car.state == CAR_TURN);
+
+    /* M2 入弯读到端线瞬态时仍保持双轮明显前进，不能单侧近停。 */
+    car_init(&car);
+    assert(car_start(&car, 2, true));
+    car.state = CAR_ARC;
+    car.segment = 1;
+    in = (car_input_t){.imu_ok = true, .line = line_decode(0x01)};
+    car_tick(&car, &in);
+    assert(car.state == CAR_ARC && car.left_pwm >= CAR_ARC_PWM * 0.30f
+        && car.right_pwm >= CAR_ARC_PWM * 0.30f);
+
+    /* 交叉路线保留原来的半圆纠偏能力。 */
+    car_init(&car);
+    assert(car_start(&car, 3, true));
+    car.state = CAR_ARC;
+    car.segment = 3;
+    car_tick(&car, &in);
+    assert(car.left_pwm == (uint16_t)(CAR_ARC_PWM * 0.08f + 0.5f)
+        && car.right_pwm == (uint16_t)(CAR_ARC_PWM * 1.92f + 0.5f));
+
+    /* 出口全白被无效花纹打断，此后即使陀螺仪转满半圈也不能记 B。 */
+    car_init(&car);
+    assert(car_start(&car, 3, true));
+    car.state = CAR_ARC;
+    car.segment = 1;
+    car.heading_rad = 0.0f;
+    car.yaw_rad = 3.0f;
+    in.line = line_decode(0x18);
+    car_tick(&car, &in);
+    in.line = line_decode(0);
+    for (unsigned ms = 0; ms < CAR_ARC_WHITE_EXIT_MS - CONTROL_PERIOD_MS; ms += CONTROL_PERIOD_MS) {
+        car_tick(&car, &in);
+    }
+    in.line = line_decode(0x81);
+    car_tick(&car, &in);
+    assert(car.state == CAR_ARC && car.white_exit_ms == 0);
+    car.yaw_rad = 3.15f;
+    in.line = line_decode(0);
+    for (unsigned ms = 0; ms < CAR_ARC_LOST_LINE_MS; ms += CONTROL_PERIOD_MS) car_tick(&car, &in);
+    assert(car.state == CAR_FAULT && car.fault == CAR_ERR_LINE && car.point_events == 1);
 }
 
 /* 独立的场地几何模型：8 路灰度（间距 12mm），黑线只在左右半圆上，直线区全白。 */
@@ -106,7 +171,11 @@ static line_sample_t field_line(float x, float y, float yaw)
     return line_decode(mask);
 }
 
-static void simulate(unsigned task, unsigned remove_line, bool slew_speed, float gyro_drift_rad_s)
+typedef enum {
+    TRACK_NORMAL, TRACK_NO_LINE, TRACK_LOST_IN_ARC, TRACK_BRIEF_GAPS, TRACK_WEAK_STEERING
+} track_case_t;
+
+static void simulate(unsigned task, track_case_t track, bool slew_speed, float gyro_drift_rad_s)
 {
     car_t car;
     car_init(&car);
@@ -115,6 +184,9 @@ static void simulate(unsigned task, unsigned remove_line, bool slew_speed, float
     float yaw = task >= 3 ? -atan2f(800.0f, 1000.0f) : 0.0f;
     float actual_left = 0.0f, actual_right = 0.0f;
     float max_point_error = 0.0f;
+    float max_outside_mm = 0.0f;
+    bool expect_line_fault = track == TRACK_NO_LINE || track == TRACK_LOST_IN_ARC;
+    unsigned gap_segments = 0, gap_ticks = 0;
     unsigned events = car.point_events;
     char visited[32] = "A";
     unsigned visited_length = 1;
@@ -132,23 +204,33 @@ static void simulate(unsigned task, unsigned remove_line, bool slew_speed, float
         }
         float ds = (left + right) * 0.5f * CONTROL_DT;
         float da = (right - left) / SIM_TRACK_MM * CONTROL_DT;
+        bool on_arc = car.state == CAR_ARC;
+        if (on_arc && track == TRACK_WEAK_STEERING) da *= 0.30f;
         x += ds * cosf(yaw + da * 0.5f);
         y += ds * sinf(yaw + da * 0.5f);
         yaw += da;
 
-        bool hide_line = (remove_line == 1U)
-            || (remove_line == 2U && car.state == CAR_ARC && car.line_seen && car.segment_ms > 1500U);
+        if (on_arc && track == TRACK_BRIEF_GAPS && !(gap_segments & (1U << car.segment))
+            && fabsf(car.yaw_rad - car.heading_rad) >= 2.618f) {
+            /* 两个半圆都在约 150° 时遮住探头 240 ms，之后恢复真实场地读数。 */
+            gap_segments |= 1U << car.segment;
+            gap_ticks = 240U / CONTROL_PERIOD_MS;
+        }
+        bool hide_line = track == TRACK_NO_LINE || gap_ticks > 0
+            || (track == TRACK_LOST_IN_ARC && on_arc && car.line_seen && car.segment_ms > 1500U);
+        if (gap_ticks > 0) --gap_ticks;
         car_input_t in = {
             .yaw_rate_rad_s = da / CONTROL_DT + gyro_drift_rad_s,
             .imu_ok = true,
             .line = hide_line ? line_decode(0) : field_line(x, y, yaw)
         };
-        car_tick(&car, &in);
-
-        if (car.state == CAR_ARC && !remove_line) {
+        if (on_arc && !expect_line_fault) {
             float center_x = car.segment == 1 ? 1000.0f : 0.0f;
-            assert(fabsf(hypotf(x - center_x, y + 400.0f) - 400.0f) < 80.0f);
+            float radial_error = hypotf(x - center_x, y + 400.0f) - 400.0f;
+            max_outside_mm = fmaxf(max_outside_mm, radial_error);
+            assert(fabsf(radial_error) < 80.0f);
         }
+        car_tick(&car, &in);
         if (events != car.point_events) {
             events = car.point_events;
             visited[visited_length++] = car.point;
@@ -159,12 +241,12 @@ static void simulate(unsigned task, unsigned remove_line, bool slew_speed, float
             max_point_error = fmaxf(max_point_error, error);
         }
     }
-    printf("task %u slew=%u drift=%.4f remove_line=%u: %s/%s visits=%s t=%.2f s max_point_error=%.1f mm\n",
-        task, slew_speed, gyro_drift_rad_s, remove_line,
+    printf("task %u slew=%u drift=%.4f track=%d: %s/%s visits=%s t=%.2f s max_point_error=%.1f mm peak_outside=%.1f mm\n",
+        task, slew_speed, gyro_drift_rad_s, (int)track,
         car_state_name(car.state), car_fault_name(car.fault),
-        visited, car.elapsed_ms / 1000.0f, max_point_error);
+        visited, car.elapsed_ms / 1000.0f, max_point_error, max_outside_mm);
 
-    if (remove_line) {
+    if (expect_line_fault) {
         assert(car.state == CAR_FAULT && car.fault == CAR_ERR_LINE);
     } else {
         assert(car.state == CAR_DONE && car.fault == CAR_OK);
@@ -178,6 +260,7 @@ static void simulate(unsigned task, unsigned remove_line, bool slew_speed, float
         assert(max_point_error < 75.0f); /* 小于车身投影可覆盖范围 */
         assert(car.elapsed_ms < (task == 1 ? 15000U : (task == 2 ? 30000U : (task == 3 ? 40000U : 180000U))));
         assert(car.left_pwm == 0 && car.right_pwm == 0);
+        if (track == TRACK_BRIEF_GAPS) assert(gap_segments == ((1U << 1) | (1U << 3)));
     }
 }
 
@@ -187,14 +270,16 @@ int main(void)
     basic_tests();
 
     for (unsigned task = 1; task <= 4; ++task) {
-        simulate(task, 0, false, 0.0f);
-        simulate(task, 0, true, 0.0f);
+        simulate(task, TRACK_NORMAL, false, 0.0f);
+        simulate(task, TRACK_NORMAL, true, 0.0f);
     }
     /* 验证 M4 四圈在陀螺仪持续零偏漂移（约 ±0.12 deg/s）下仍能靠半圆切向自动消漂完赛。 */
-    simulate(4, 0, true,  0.0020f);
-    simulate(4, 0, true, -0.0020f);
-    simulate(2, 1, true, 0.0f);
-    simulate(3, 2, true, 0.0f);
+    simulate(4, TRACK_NORMAL, true,  0.0020f);
+    simulate(4, TRACK_NORMAL, true, -0.0020f);
+    simulate(2, TRACK_NO_LINE, true, 0.0f);
+    simulate(3, TRACK_LOST_IN_ARC, true, 0.0f);
+    simulate(3, TRACK_BRIEF_GAPS, true, 0.0f);
+    simulate(3, TRACK_WEAK_STEERING, true, 0.0f);
     puts("All encoderless PD car tests passed.");
     return 0;
 }
