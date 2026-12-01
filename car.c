@@ -79,6 +79,7 @@ static void begin_segment(car_t *car)
     car->end_line_phase_ms = car->lost_line_ms = car->white_exit_ms = 0;
     car->saw_white_this_segment = car->end_line_confirmed = car->line_seen = car->line_previous_valid = false;
     car->last_line_error = 0.0f;
+    car->centered_exit_ms = 0;
     car->state = (car->segment % 2 == 0) ? CAR_STRAIGHT : CAR_ARC;
     if (car->task >= 3 && fabsf(error) > CAR_TURN_ENTER_ERROR_RAD) car->state = CAR_TURN;
 }
@@ -155,6 +156,7 @@ static bool run_straight(car_t *car, const car_input_t *input)
 
     float heading_error_rad = angle_error(car->heading_rad - car->yaw_rad);
     float steering_pwm = CAR_HEADING_KP * heading_error_rad - CAR_HEADING_KD * input->yaw_rate_rad_s;
+    steering_pwm += base_pwm * (CAR_STRAIGHT_TRIM_PERCENT * 0.01f);
     set_pwm(car, base_pwm, steering_pwm, 0.85f);
     return false;
 }
@@ -166,16 +168,23 @@ static bool run_arc(car_t *car, const car_input_t *input)
     int turn_direction = (car->task >= 3 && car->segment == 1) ? 1 : -1;
     float turned_rad = turn_direction * (car->yaw_rad - car->heading_rad);
     float remaining_rad = PI_F - turned_rad;
+    bool within_exit_limit = remaining_rad >= -CAR_ARC_EXIT_OVERSHOOT_RAD;
     if (input->line.valid) {
         car->line_seen = true;
         car->lost_line_ms = 0;
         car->white_exit_ms = 0;
-        /* 角度备用出口须连续跟到黑线，并且本拍居中。 */
-        if (car->line_previous_valid && remaining_rad <= CAR_ARC_ARRIVAL_MARGIN_RAD
-            && fabsf(input->line.error) <= CAR_ARC_CENTER_ERROR_MAX) return true;
+        /* 角度备用出口只认角窗内连续居中的读数。 */
+        if (within_exit_limit && remaining_rad <= CAR_ARC_ARRIVAL_MARGIN_RAD
+            && fabsf(input->line.error) <= CAR_ARC_CENTER_ERROR_MAX) {
+            car->centered_exit_ms += CONTROL_PERIOD_MS;
+            if (car->centered_exit_ms >= CAR_ARC_ARRIVAL_CONFIRM_MS) return true;
+        } else {
+            car->centered_exit_ms = 0;
+        }
     } else {
+        car->centered_exit_ms = 0;
         /* 全白必须始于出口区内的一次居中读数。失线后再转进出口区仍按丢线处理。 */
-        bool left_centered_line = car->line_previous_valid
+        bool left_centered_line = within_exit_limit && car->line_previous_valid
             && fabsf(car->last_line_error) <= CAR_ARC_CENTER_ERROR_MAX;
         if (input->line.mask == 0U && turned_rad >= CAR_ARC_EXIT_MIN_ANGLE_RAD
             && (left_centered_line || car->white_exit_ms > 0)) {
@@ -196,6 +205,10 @@ static bool run_arc(car_t *car, const car_input_t *input)
             car_fail(car, CAR_ERR_LINE);
             return false;
         }
+    }
+    if (car->segment_ms >= CAR_ARC_MAX_MS) {
+        car_fail(car, CAR_ERR_TIMEOUT);
+        return false;
     }
     float base_pwm = remaining_rad < 0.30f ? CAR_ARC_PWM * 0.82f : CAR_ARC_PWM;
     float steering_pwm = turn_direction * CAR_ARC_FF_PWM * (base_pwm / CAR_ARC_PWM);

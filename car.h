@@ -39,7 +39,7 @@ typedef struct {
     bool end_line_confirmed;
     bool line_seen, line_previous_valid;
     uint16_t end_line_phase_ms;      /* 确认前计连续有效黑线时长，确认后计继续前移时长。 */
-    uint16_t lost_line_ms, white_exit_ms;
+    uint16_t lost_line_ms, white_exit_ms, centered_exit_ms;
 } car_t;
 
 void car_init(car_t *car);

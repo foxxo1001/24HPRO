@@ -14,7 +14,7 @@ button,select{background:var(--surface);color:var(--ink);border-color:var(--line
 .console{margin-bottom:14px;padding:14px 18px}.console,.consoleTools,.consoleHead{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.console{justify-content:space-between}.consoleHead{flex-direction:column;align-items:flex-start;gap:3px}.consoleTools label{font-size:13px}.consoleTools select{margin-left:4px}.console details{display:none;width:100%;padding:0;border:0}.console details[open]{display:block}.console details summary{display:none}.console pre{background:var(--paper);padding:12px;margin:2px 0 0}.console button:disabled,.console select:disabled{cursor:default}.console #pause{background:var(--wash);color:var(--accent)}@media(max-width:600px){.consoleHead{flex-direction:row;align-items:center}.consoleTools{gap:6px}.consoleTools button,.consoleTools select{font-size:14px}}
 #tuning{width:100%;border-top:1px solid var(--line);padding-top:12px}#fields{margin:10px 0;padding:0;border:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:8px}#fields label{font-size:13px}#fields input{display:block;margin-top:4px;width:100%;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:5px;padding:8px;font:16px Consolas,monospace}.tuneActions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}footer a{color:var(--accent)}
 </style></head><body><header><div class="brand"><i></i>TRACKLAB</div><small>MSPM0G3507　/　DRV8870</small><label class="style-choice">配色<select id="palette"><option>瓷白松绿</option><option>雾蓝制图</option><option>暖砂陶红</option></select></label></header><main><div class="head"><div><small>2024 TI 杯 · 全国大学生电子设计竞赛赛区赛</small><h1>H 题 · 自动行驶小车</h1></div><div class="actions"><span id="source" class="badge">离线演示</span><button id="serial" class="primary">连接串口</button></div></div><p id="notice" class="warn" role="status"></p>
-<section class="panel console" aria-labelledby="controlTitle"><div class="consoleHead"><h2 id="controlTitle">运行控制台</h2><small id="consoleStatus"></small></div><div class="consoleTools"><label>演示任务 <select id="mode" aria-label="演示任务"><option>M1</option><option selected>M2</option><option>M3</option><option>M4</option></select></label><label>播放速度 <select id="rate"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label><button id="pause">暂停演示</button><button id="restart">从起点重播</button><button id="resetCam">复位视角</button><button id="openLog" aria-controls="logPanel" aria-expanded="false">查看数据帧</button></div><form id="tuning"><div class="row"><h2>控制参数</h2><small>默认值来自 app_config.h</small></div><fieldset id="fields"></fieldset><div class="tuneActions"><button class="primary">应用到演示</button><button type="button" id="defaults">恢复默认值</button><button type="button" id="exportCfg">导出 app_config.h</button><small id="tuneStatus" role="status"></small></div><small>演示沿规划路线运行，使用示例误差计算差速。实车使用导出的头文件重新编译、烧录后生效。</small></form><details id="logPanel"><summary>最近 60 帧</summary><pre id="log"></pre></details></section><div class="layout"><section class="stage"><div class="stagehead row"><h2>场景视图 <small class="tag">3D VIEW</small></h2><div class="views" aria-label="相机视角"><button data-view="field">赛道</button><button data-view="top">俯视</button><button class="active" data-view="car">车辆特写</button></div></div><div class="view"><canvas id="scene" aria-label="可拖动旋转和缩放的三维赛道与小车"></canvas><div class="info" id="hint"></div><div id="screenMsg"></div></div><div class="stagefoot row"><strong id="route"></strong><small>拖动旋转 · 滚轮或双指缩放</small></div></section>
+<section class="panel console" aria-labelledby="controlTitle"><div class="consoleHead"><h2 id="controlTitle">运行控制台</h2><small id="consoleStatus"></small></div><div class="consoleTools"><label>演示任务 <select id="mode" aria-label="演示任务"><option>M1</option><option selected>M2</option><option>M3</option><option>M4</option></select></label><label>播放速度 <select id="rate"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option><option value="4">4×</option></select></label><button id="pause">暂停演示</button><button id="restart">从起点重播</button><button id="resetCam">复位视角</button><button id="openLog" aria-controls="logPanel" aria-expanded="false">查看数据帧</button></div><form id="tuning"><div class="row"><h2>控制参数</h2><small id="configSource" role="status">使用演示预设。导出前请选择工程头文件。</small></div><fieldset id="fields"></fieldset><div class="tuneActions"><button class="primary">应用到演示</button><button type="button" id="defaults">恢复默认值</button><button type="button" id="chooseConfig">选择工程头文件</button><input id="configFile" type="file" accept=".h" hidden><button type="button" id="exportCfg" disabled>导出 app_config.h</button><small id="tuneStatus" role="status"></small></div><small>演示沿规划路线运行，使用示例误差计算差速。实车使用导出的头文件重新编译、烧录后生效。</small></form><details id="logPanel"><summary>最近 60 帧</summary><pre id="log"></pre></details></section><div class="layout"><section class="stage"><div class="stagehead row"><h2>场景视图 <small class="tag">3D VIEW</small></h2><div class="views" aria-label="相机视角"><button data-view="field">赛道</button><button data-view="top">俯视</button><button class="active" data-view="car">车辆特写</button></div></div><div class="view"><canvas id="scene" aria-label="可拖动旋转和缩放的三维赛道与小车"></canvas><div class="info" id="hint"></div><div id="screenMsg"></div></div><div class="stagefoot row"><strong id="route"></strong><small>拖动旋转 · 滚轮或双指缩放</small></div></section>
 <aside class="rack"><section class="panel"><div class="row"><h2>任务遥测</h2><small id="taskLabel"></small></div><div class="row sub"><small>运行状态</small><strong id="state"></strong></div><div class="row"><div><small>航向角</small><output id="yaw">—</output></div><div><small>故障码</small><p id="fault"></p></div></div></section>
 <section class="panel"><div class="row"><h2>电机输出</h2><small>PWM / 2800</small></div><div class="metric"><div><small>左轮 L</small><output id="left"></output><div class="meter"><i id="lm"></i></div></div><div><small>右轮 R</small><output id="right"></output><div class="meter right"><i id="rm"></i></div></div></div><canvas id="trend" class="trend" aria-label="最近六十帧 PWM 趋势"></canvas></section>
 <section class="panel"><div class="row"><h2>灰度探头</h2><small id="hex"></small></div><div id="bits" class="sensors"></div><small id="valid"></small></section></aside></div>
@@ -3901,31 +3901,96 @@ function pose(){
  for(const p of plan){if(d<=p.length||p===plan.at(-1))return {point:p.at(Math.min(1,d/p.length)),arc:p.arc,done,lap:Math.min(laps,1+Math.floor(distance/length))};d-=p.length}
 }
 
-const baseHeader="#ifndef APP_CONFIG_H\n#define APP_CONFIG_H\n\n/* 电机前进为正；陀螺仪左转为正（保留编码器方向宏仅用于兼容未启用的 encoder.c 编译）。 */\n#define MOTOR_LEFT_FORWARD_SIGN          1\n#define MOTOR_RIGHT_FORWARD_SIGN        -1\n#define ENCODER_LEFT_SIGN                1\n#define ENCODER_RIGHT_SIGN              -1\n#define IMU_YAW_SIGN                     1.0f\n#define MPU6050_ADDRESS                  0x68U\n#define LINE_BLACK_LEVEL                 1U  /* 灰度 DO：白色低电平，黑色高电平 */\n#define BUZZER_ACTIVE_LEVEL              1U\n\n/* 控制周期 10ms，电机 PWM 满量程 4000。 */\n#define CONTROL_PERIOD_MS               10U\n#define CONTROL_DT                      0.01f\n#define MOTOR_PWM_LIMIT                 2800U\n#define CAR_START_PWM                    500U  /* 起步基础 PWM */\n#define CAR_START_RAMP_MS                800U  /* 起步升到直线基础 PWM 的时间 */\n#define CAR_STRAIGHT_PWM                500U\n#define CAR_ARC_PWM                     1100U\n#define CAR_TURN_PWM                     700U\n#define CAR_ARC_FF_PWM                  180.0f /* 半圆曲率基础差速 PWM，按实车轮距微调 */\n\n/* 直线与转弯：陀螺仪航向 PD；半圆循迹：8 路灰度位置 PD（输出均为左右轮差速 PWM）。 */\n#define CAR_HEADING_KP                 1000.0f\n#define CAR_HEADING_KD                   90.0f\n#define CAR_LINE_KP                     190.0f\n#define CAR_LINE_KD                     125.0f\n\n/* 直线判点。先见白底，再确认终点黑线，最后让轮轴前移到终点。 */\n#define CAR_STRAIGHT_MIN_MS             800U   /* 从进入直线段开始计时。见过全白且到此时间才开始认终点。 */\n#define CAR_STRAIGHT_CONFIRM_MS          20U   /* 需要连续读到有效黑线的时间。10 ms 一拍，当前要两拍。 */\n#define CAR_STRAIGHT_MAX_MS            9000U   /* 直线整段限时，包含确认黑线后的前移。到限时仍没到点就报 LINE 并停车。 */\n#define CAR_STRAIGHT_HIT_COAST_MS       150U   /* 直线前置探头扫到黑线后继续前移到轮轴压点的时间 */\n\n/* 半圆判点与丢线保护。重新读到有效黑线时，清零出口和丢线计时。 */\n#define CAR_ARC_EXIT_MIN_ANGLE_RAD      2.55f   /* 跟到过黑线且转过约 146 度后，全白可以计作出口。 */\n#define CAR_ARC_WHITE_EXIT_MS           150U   /* 出口区读到全白的累计时间达到此值，判定到点。 */\n#define CAR_ARC_ARRIVAL_MARGIN_RAD     0.015f  /* 跟到过黑线后，离 180 度还差这么多时也可判到点。 */\n#define CAR_ARC_FIND_LINE_MS           1500U   /* 入弯还没找到黑线时，最多给多少找线时间。 */\n#define CAR_ARC_LOST_LINE_MS            700U   /* 跟到过黑线后，累计丢线达到此值就报 LINE。 */\n\n/* 换段时对准车头。进入转向和结束转向使用各自的误差门槛。 */\n#define CAR_TURN_ENTER_ERROR_RAD      0.035f  /* 目标航向误差大于此值，先转向。 */\n#define CAR_TURN_DONE_ERROR_RAD       0.030f  /* 转向中误差收敛到此值，开始下一段。 */\n#define CAR_TURN_TIMEOUT_MS            3000U   /* 单次转向用时超过此值，报 TIME。 */\n#endif\n";
+// These seven values keep the standalone demo usable before a project header is loaded.
 const spec=[
- ['CAR_STRAIGHT_PWM','直线 PWM',1,2800],['CAR_ARC_PWM','弯道 PWM',1,2800],['CAR_ARC_FF_PWM','弯道前馈',0,2800],
- ['CAR_HEADING_KP','航向 Kp',0,10000],['CAR_HEADING_KD','航向 Kd',0,10000],['CAR_LINE_KP','循线 Kp',0,10000],['CAR_LINE_KD','循线 Kd',0,10000]
+ ['CAR_STRAIGHT_PWM','直线 PWM',1,2800,1000],['CAR_ARC_PWM','弯道 PWM',1,2800,900],['CAR_ARC_FF_PWM','弯道前馈',0,2800,200],
+ ['CAR_HEADING_KP','航向 Kp',0,10000,1000],['CAR_HEADING_KD','航向 Kd',0,10000,90],['CAR_LINE_KP','循线 Kp',0,10000,500],['CAR_LINE_KD','循线 Kd',0,10000,125]
 ];
 const settings={};
-for(const [key,label,min,max] of spec){
- const value=Number(baseHeader.match(new RegExp('#define +'+key+' +([0-9.]+)'))[1]);
- settings[key]=value;
+const integerPWM=key=>key==='CAR_STRAIGHT_PWM'||key==='CAR_ARC_PWM';
+for(const [key,label,min,max,preset] of spec){
+ settings[key]=preset;
  const row=document.createElement('label');row.textContent=label;row.title=key;
- const input=document.createElement('input');Object.assign(input,{id:key,type:'number',min,max,step:key.endsWith('_PWM')&&!key.includes('_FF_')?'1':'0.1',defaultValue:String(value),required:true});
+ const input=document.createElement('input');Object.assign(input,{id:key,type:'number',min,max,step:integerPWM(key)?'1':'any',defaultValue:String(preset),required:true});
  row.append(input);$('fields').append(row);
 }
+
+function parseConfig(source){
+ // Mask comments without moving the numeric tokens in the original text.
+ const code=source.replace(/"(?:\\.|[^"\\\r\n])*"|'(?:\\.|[^'\\\r\n])*'|\/\*[\s\S]*?\*\/|\/\/[^\r\n]*/g,
+  token=>token.startsWith('/')?token.replace(/[^\r\n]/g,' '):token);
+ const fields=[];
+ for(const [key,,min,max] of spec){
+  const definitions=[...code.matchAll(new RegExp('^([ \\t]*#[ \\t]*define[ \\t]+'+key+'\\b)([^\\r\\n]*)','gm'))];
+  if(definitions.length!==1)throw new Error(key+' 需要有且仅有一处定义');
+  const definition=definitions[0];
+  const literal=/^([ \t]+)([+]?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)([uUfF]?)[ \t]*$/.exec(definition[2]);
+  if(!literal)throw new Error(key+' 需要使用单个十进制常量');
+  const [,space,number,suffix]=literal,value=Number(number);
+  if(integerPWM(key)?(!/^\+?\d+$/.test(number)||/[fF]/.test(suffix)):/[uU]/.test(suffix))
+   throw new Error(key+' 的数值类型不正确');
+  if(value<min||value>max)throw new Error(key+' 的范围为 '+min+'～'+max);
+  const start=definition.index+definition[1].length+space.length;
+  fields.push({key,start,end:start+number.length,value,suffix});
+ }
+ return {source,fields};
+}
+
+let config=null,loadVersion=0;
+async function loadConfig(readBytes,name){
+ const version=++loadVersion;
+ config=null;$('exportCfg').disabled=true;$('configSource').textContent='正在读取 '+name;
+ $('fields').disabled=true;$('defaults').disabled=true;$('tuneStatus').textContent='';
+ try{
+  const bytes=await readBytes();
+  if(version!==loadVersion)return;
+  // Preserve a UTF-8 BOM as well as the original CRLF/LF and comments on export.
+  const source=new TextDecoder('utf-8',{fatal:true,ignoreBOM:true}).decode(bytes);
+  const parsed=parseConfig(source);
+  for(const {key,value} of parsed.fields){
+   $(key).defaultValue=$(key).value=String(value);settings[key]=value;
+  }
+  config=parsed;$('exportCfg').disabled=false;
+  $('configSource').textContent='已载入 '+name;
+  if(!live)demoFrame();
+ }catch(error){
+  if(version===loadVersion)$('configSource').textContent='读取失败。'+error.message+'。请选择工程头文件。';
+ }finally{
+  if(version===loadVersion){$('fields').disabled=false;$('defaults').disabled=false}
+ }
+}
+$('chooseConfig').onclick=()=>$('configFile').click();
+$('configFile').onchange=()=>{
+ const input=$('configFile'),file=input.files[0];
+ if(file){input.value='';loadConfig(()=>file.arrayBuffer(),file.name)}
+};
+if(location.protocol==='http:'||location.protocol==='https:'){
+ loadConfig(async()=>{
+  const response=await fetch('./app_config.h',{cache:'no-store'});
+  if(!response.ok)throw new Error('app_config.h 返回 HTTP '+response.status);
+  return response.arrayBuffer();
+ },'同目录 app_config.h');
+}
+
 function readInputs(){
- if(!$('tuning').reportValidity())return null;
+ if($('fields').disabled||!$('tuning').reportValidity())return null;
  return Object.fromEntries(spec.map(([key])=>[key,$(key).valueAsNumber]));
 }
 $('tuning').onsubmit=e=>{e.preventDefault();const values=readInputs();if(!values||live)return;Object.assign(settings,values);demoFrame();$('tuneStatus').textContent='已应用到演示'};
 $('defaults').onclick=()=>{$('tuning').reset();$('tuneStatus').textContent='默认值已填入，点击应用生效'};
 $('fields').oninput=()=>{$('tuneStatus').textContent='有待应用的修改'};
 $('exportCfg').onclick=()=>{
- const values=readInputs();if(!values)return;let header=baseHeader;
- for(const [key] of spec){header=header.replace(new RegExp('(#define +'+key+' +)[0-9.]+([Uf])'),(_,prefix,suffix)=>prefix+(suffix==='U'?values[key]:values[key].toFixed(1))+suffix)}
+ const values=readInputs();if(!config||!values)return;
+ let header=config.source;
+ for(const {key,start,end,value,suffix} of [...config.fields].sort((a,b)=>b.start-a.start)){
+  const next=values[key];
+  if(next===value)continue;
+  let number=String(next);
+  if(/[fF]/.test(suffix)&&!/[.e]/i.test(number))number+='.0';
+  header=header.slice(0,start)+number+header.slice(end);
+ }
  const url=URL.createObjectURL(new Blob([header],{type:'text/plain;charset=utf-8'}));const link=document.createElement('a');link.href=url;link.download='app_config.h';link.click();setTimeout(()=>URL.revokeObjectURL(url),5000);
- $('tuneStatus').textContent='已导出当前输入值';
+ $('tuneStatus').textContent='已基于工程头文件导出当前输入值';
 };
 function demoSpeed(){return 1.8*(pose().arc?settings.CAR_ARC_PWM:settings.CAR_STRAIGHT_PWM)/500}
 

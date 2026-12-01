@@ -156,6 +156,67 @@ static void basic_tests(void)
     assert(car.state == CAR_FAULT && car.fault == CAR_ERR_LINE && car.point_events == 1);
 }
 
+static void arc_exit_tests(void)
+{
+    car_t car;
+    car_init(&car);
+    assert(car_start(&car, 4, true));
+    car.state = CAR_ARC;
+    car.segment = 1;
+    car.heading_rad = 0.0f;
+    car_input_t in = {.imu_ok = true, .line = line_decode(0x18)};
+
+    /* 较慢的合法半圆仍可运行，持续居中但没有任何转角最终必须独立停车。 */
+    for (unsigned ms = CONTROL_PERIOD_MS; ms < CAR_ARC_MAX_MS; ms += CONTROL_PERIOD_MS)
+        car_tick(&car, &in);
+    assert(car.state == CAR_ARC && car.point_events == 1);
+    car_tick(&car, &in);
+    assert(car.state == CAR_FAULT && car.fault == CAR_ERR_TIMEOUT && car.point_events == 1);
+    assert(car.left_pwm == 0 && car.right_pwm == 0);
+
+    assert(car_start(&car, 4, true));
+    car.state = CAR_ARC;
+    car.segment = 1;
+    car.heading_rad = 0.0f;
+    car.yaw_rad = 3.14159f;
+    for (unsigned ms = CONTROL_PERIOD_MS; ms < CAR_ARC_ARRIVAL_CONFIRM_MS; ms += CONTROL_PERIOD_MS)
+        car_tick(&car, &in);
+    assert(car.state == CAR_ARC);
+    in.line = line_decode(0x01); /* 有效但只压在边缘，打断连续居中。 */
+    car_tick(&car, &in);
+    in.line = line_decode(0x18);
+    for (unsigned ms = CONTROL_PERIOD_MS; ms < CAR_ARC_ARRIVAL_CONFIRM_MS; ms += CONTROL_PERIOD_MS)
+        car_tick(&car, &in);
+    assert(car.state == CAR_ARC);
+    car_tick(&car, &in);
+    assert(car.point == 'B' && car.point_events == 2);
+
+    /* 已转到约 210° 才重新见线，无论持续居中还是随后全白，都不得误报顶点。 */
+    car_stop(&car);
+    assert(car_start(&car, 4, true));
+    car.state = CAR_ARC;
+    car.segment = 1;
+    car.heading_rad = 0.0f;
+    car.yaw_rad = 3.66519f;
+    for (unsigned ms = 0; ms < CAR_ARC_ARRIVAL_CONFIRM_MS; ms += CONTROL_PERIOD_MS)
+        car_tick(&car, &in);
+    in.line = line_decode(0);
+    for (unsigned ms = 0; ms < CAR_ARC_WHITE_EXIT_MS; ms += CONTROL_PERIOD_MS)
+        car_tick(&car, &in);
+    assert(car.state == CAR_ARC && car.point_events == 1 && car.white_exit_ms == 0);
+
+    /* 窗内从居中线驶入全白可继续确认，即使后续角度转出了上限。 */
+    car.yaw_rad = 3.22f;
+    in.line = line_decode(0x18);
+    car_tick(&car, &in);
+    in.line = line_decode(0);
+    car_tick(&car, &in);
+    car.yaw_rad = 3.24f;
+    for (unsigned ms = CONTROL_PERIOD_MS; ms < CAR_ARC_WHITE_EXIT_MS; ms += CONTROL_PERIOD_MS)
+        car_tick(&car, &in);
+    assert(car.point == 'B' && car.point_events == 2);
+}
+
 /* 独立的场地几何模型：8 路灰度（间距 12mm），黑线只在左右半圆上，直线区全白。 */
 static line_sample_t field_line(float x, float y, float yaw)
 {
@@ -172,7 +233,8 @@ static line_sample_t field_line(float x, float y, float yaw)
 }
 
 typedef enum {
-    TRACK_NORMAL, TRACK_NO_LINE, TRACK_LOST_IN_ARC, TRACK_BRIEF_GAPS, TRACK_WEAK_STEERING
+    TRACK_NORMAL, TRACK_NO_LINE, TRACK_LOST_IN_ARC, TRACK_BRIEF_GAPS, TRACK_WEAK_STEERING,
+    TRACK_LEFT_WHEEL_SLOW, TRACK_RIGHT_WHEEL_SLOW
 } track_case_t;
 
 static void simulate(unsigned task, track_case_t track, bool slew_speed, float gyro_drift_rad_s)
@@ -195,6 +257,9 @@ static void simulate(unsigned task, track_case_t track, bool slew_speed, float g
         assert(car.left_pwm <= MOTOR_PWM_LIMIT && car.right_pwm <= MOTOR_PWM_LIMIT);
         float left = (float)car.left_pwm * SIM_MM_S_PER_PWM;
         float right = (float)car.right_pwm * SIM_MM_S_PER_PWM;
+        /* 固定轮速差作用于全程，包括转向及半圆。 */
+        if (track == TRACK_LEFT_WHEEL_SLOW) left *= 0.90f;
+        if (track == TRACK_RIGHT_WHEEL_SLOW) right *= 0.90f;
         if (slew_speed) {
             /* 模拟电机加减速惯性与 60ms 一阶机械响应。 */
             actual_left += (left - actual_left) * CONTROL_DT / (0.06f + CONTROL_DT);
@@ -264,10 +329,20 @@ static void simulate(unsigned task, track_case_t track, bool slew_speed, float g
     }
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
     setbuf(stdout, NULL);
+    if (argc == 2 && strcmp(argv[1], "left-slow") == 0) {
+        simulate(4, TRACK_LEFT_WHEEL_SLOW, true, 0.0f);
+        return 0;
+    }
+    if (argc == 2 && strcmp(argv[1], "right-slow") == 0) {
+        simulate(4, TRACK_RIGHT_WHEEL_SLOW, true, 0.0f);
+        return 0;
+    }
+    assert(argc == 1);
     basic_tests();
+    arc_exit_tests();
 
     for (unsigned task = 1; task <= 4; ++task) {
         simulate(task, TRACK_NORMAL, false, 0.0f);

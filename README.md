@@ -27,16 +27,20 @@
 
 先用 M1 看直线，再用 M2 看两个半圆。OLED 第三行的 8 位二进制掩码从左到右对应 OUT1～OUT8，`1` 表示该路读到黑线；`Y` 是航向角（度），`P` 是上一个已确认的点，`T` 是任务累计秒数。串口每约 500 ms 打印一次状态、故障、左右轮 `pwm`、`gray` 和 `yaw10`。`yaw10` 的单位是 0.1 度，代码里带 `_rad` 的角度用弧度。
 
+双击 `tracklab-3d.html` 后，点“选择工程头文件”载入本工程的 `app_config.h`。通过 HTTP 打开时，页面会自动读取同目录的头文件。调整控制参数后点“导出 app_config.h”，下载文件只改动面板中编辑过的数值。将它放回工程目录后重新编译，实车使用新参数需要烧录新固件。
+
 | 实车现象 | 先看哪里 | 参数或代码入口 |
 | --- | --- | --- |
+| M1 每次从相同朝向出发都偏向同一侧 | 在平直地面重复跑 A → B，记录偏到哪一侧和轮轴到 B 的横向距离 | 调 `CAR_STRAIGHT_TRIM_PERCENT`。默认 `0`，右轮慢、车向右偏就调正，左轮慢就调负。每次改 1 个百分点再复测。设为 `+4` 时，直线基础 PWM 为 1000 时右轮加 40、左轮减 40，航向 PD 继续工作 |
 | 直线还没扫到 B 就报 `FAULT LINE` | 先确认车头朝向，再量从 A 到探头扫线的时间。白底应读到 `00000000` | 直线慢查 `CAR_STRAIGHT_PWM`。整段允许的时间看 `CAR_STRAIGHT_MAX_MS`，其中包含确认黑线后的前移 |
 | 扫过 B 还是报 `FAULT LINE` | 在 CCS 看 `input.line.valid`、`car.saw_white_this_segment`、`car.end_line_confirmed`。默认要连续两帧有效读数才会确认 | 看 `run_straight()` 和 `CAR_STRAIGHT_CONFIRM_MS`。只让中间两路压黑应读到 `00011000` |
 | 已到点，轮轴停早或停过 | M1 显示 `DONE OK`、`PB` 时，量轮轴离 B 多远 | 调 `CAR_STRAIGHT_HIT_COAST_MS`。同一速度下，值越大，确认终点线后前移越久 |
 | M2～M4 到直线终点后先直冲一截再入弯 | 看车是入弯位置过晚，还是入弯后半径仍然过大 | 入弯过晚调 `CAR_STRAIGHT_TO_ARC_COAST_MS`；默认 `0`，确认黑线后下一拍进入 `ARC`，不额外前移 |
 | M3/M4 半圆往外跑 | 看黑线是否逐步移到弯内一侧探头。偏离一格或跟线后丢线时，程序把前进 PWM 降至 80%，保留原来的弯道前馈 | `CAR_CROSS_ARC_RECOVERY_SPEED_RATIO` 控制降速幅度，`CAR_ARC_FF_PWM` 控制基础差速 |
 | 半圆报 `FAULT LINE` | 看 `car.line_seen` 和 `car.lost_line_ms`。从一侧脱线后，程序按末次偏差找线，重新见线后清零计时 | 入弯还没找到线看 `CAR_ARC_FIND_LINE_MS`，跟到线后又丢线看 `CAR_ARC_LOST_LINE_MS` |
-| 半圆到点太早或太晚 | 出口要求转过约 167° 后从居中黑线进入连续全白 150 ms。另一个出口要求连续跟到线、本拍居中且接近 180° | 看 `CAR_ARC_EXIT_MIN_ANGLE_RAD`、`CAR_ARC_WHITE_EXIT_MS` 和 `CAR_ARC_ARRIVAL_MARGIN_RAD` |
-| 转向没完成就报 `FAULT TIME` | 在超时判断处看 `car.elapsed_ms`、`car.segment_ms` 和 `car.state`，区分整项超时和单次转向超时 | 看 `car_tick()` 里的 `task_timeout_ms` 和 `CAR_TURN_TIMEOUT_MS` |
+| 半圆到点太早或太晚 | 从居中黑线驶入全白时，第一帧全白须在约 167°～185° 内，并保持全白 150 ms。若仍在线上，则须在约 179.1°～185° 内连续居中 30 ms 才能记点 | 全白出口看 `CAR_ARC_EXIT_MIN_ANGLE_RAD` 和 `CAR_ARC_WHITE_EXIT_MS`。线上出口看 `CAR_ARC_ARRIVAL_MARGIN_RAD` 和 `CAR_ARC_ARRIVAL_CONFIRM_MS`。两者的角度上限由 `CAR_ARC_EXIT_OVERSHOOT_RAD` 决定 |
+| 半圆一直压着黑线，最后报 `FAULT TIME` | 核对车轮是否还在转，再用最低运行速度量一遍正常半圆耗时 | `CAR_ARC_MAX_MS` 默认 12 秒，从进入半圆开始计时，包含寻线和出口确认。按实车最慢正常弯段留余量 |
+| 转向没完成就报 `FAULT TIME` | 在 `car_fail()` 处查看调用位置、`car.elapsed_ms` 和 `car.segment_ms` | 整项超时看 `car_tick()` 里的 `task_timeout_ms`，换段对准车头超时看 `CAR_TURN_TIMEOUT_MS` |
 
 故障停车后状态会显示 `FAULT`。可以回看故障前的串口状态，或用 CCS 的 `car.segment` 确认段号。`0`、`2` 为直线，`1`、`3` 为半圆。换段转向时，段号指即将进入的路段。需要打断点时先把驱动轮架空，断点可放在 `car_fail()` 看传入的故障码和调用位置。调参时每次改一项，记录到点状态和轮轴停车位置。
 
@@ -77,4 +81,4 @@
 
 固件输出为 `.build/basic_car.out` 和 `.build/basic_car.bin`。
 
-测试包含正常路线、M3 两个半圆中短暂遮住探头、弯道转向响应减弱，以及持续丢线后的停车保护。结果中的 `max_point_error` 是提示到点时轮轴中心到顶点的最大距离。实车还要按车身实际轮廓检查沿弧是否压线、各顶点提示时是否覆盖该点，以及刹停后是否覆盖终点。
+对称车轮的路线测试使用零补偿，覆盖正常行驶、弯道遮挡和转向响应减弱。另有回归检查居中不动时停车、过转后重见黑线，以及 M4 单轮慢 10% 的情况（左轮慢用 −4%，右轮慢用 +4%）。结果中的 `max_point_error` 是提示到点时轮轴中心到顶点的最大距离。实车还要按车身实际轮廓检查沿弧是否压线、各顶点提示时是否覆盖该点，以及刹停后是否覆盖终点。

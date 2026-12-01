@@ -18,6 +18,13 @@
 #define CAR_START_PWM                    800U  /* 起步基础 PWM */
 #define CAR_START_RAMP_MS                800U  /* 起步升到直线基础 PWM 的时间 */
 #define CAR_STRAIGHT_PWM                1000U
+/* 直线底速补偿，每侧按基础 PWM 的百分比增减。右轮慢取正，左轮慢取负。 */
+#ifndef CAR_STRAIGHT_TRIM_PERCENT
+#define CAR_STRAIGHT_TRIM_PERCENT          0
+#endif
+#if CAR_STRAIGHT_TRIM_PERCENT < -20 || CAR_STRAIGHT_TRIM_PERCENT > 20
+#error "CAR_STRAIGHT_TRIM_PERCENT must be an integer from -20 to 20"
+#endif
 #define CAR_ARC_PWM                     900U
 #define CAR_TURN_PWM                     800U
 #define CAR_ARC_FF_PWM                  200.0f /* 半圆曲率基础差速 PWM，按实车轮距微调 */
@@ -41,7 +48,10 @@
 #define CAR_ARC_EXIT_MIN_ANGLE_RAD      2.92f  /* 约 167° 后才接受从线中央驶入全白的出口。 */
 #define CAR_ARC_CENTER_ERROR_MAX        1.0f   /* 黑线中心距探头阵列中心最多一格。 */
 #define CAR_ARC_WHITE_EXIT_MS           150U   /* 合格的出口须连续全白这么久。 */
-#define CAR_ARC_ARRIVAL_MARGIN_RAD     0.015f  /* 连续跟线且本拍居中，离 180 度还差这么多时也可判到点。 */
+#define CAR_ARC_ARRIVAL_MARGIN_RAD     0.015f  /* 备用出口从 180° 前约 0.9° 开始接受居中黑线。 */
+#define CAR_ARC_EXIT_OVERSHOOT_RAD     0.0873f /* 过 180° 约 5° 后，不再接受新的出口候选。 */
+#define CAR_ARC_ARRIVAL_CONFIRM_MS       30U   /* 备用出口须在角窗内连续居中三拍。 */
+#define CAR_ARC_MAX_MS                12000U   /* 单个半圆的总限时，含寻线和出口确认。 */
 #define CAR_ARC_FIND_LINE_MS           1500U   /* 入弯还没找到黑线时，最多给多少找线时间。 */
 #define CAR_ARC_LOST_LINE_MS            700U   /* 跟到过黑线后，累计丢线达到此值就报 LINE。 */
 
